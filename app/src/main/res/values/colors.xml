@@ -1,0 +1,7 @@
+<resources>
+    <color name="bg_obsidian">#070B12</color>
+    <color name="surface_slate">#101724</color>
+    <color name="accent_cyan">#22D3EE</color>
+    <color name="accent_indigo">#6366F1</color>
+    <color name="accent_emerald">#10B981</color>
+</resources>

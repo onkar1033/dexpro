@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DexPro — 1080p60 Desktop Receiver</title>
+  <link rel="stylesheet" href="/receiver.css" />
+</head>
+<body>
+  <div id="app">
+    <div id="stage">
+      <canvas id="videoCanvas" tabindex="0"></canvas>
+
+      <div id="overlayBanner" class="overlay visible">
+        <div class="overlay-card">
+          <div class="brand-row">
+            <span class="pulse-dot" id="overlayDot"></span>
+            <h1>DexPro</h1>
+            <span class="badge-1080">1080p60</span>
+          </div>
+          <p id="overlayStatus">Connecting to phone stream…</p>
+          <div id="pinPrompt" class="pin-box hidden">
+            <input id="pinInput" type="password" maxlength="6" placeholder="6-digit PIN" autocomplete="off" />
+            <button id="pinConnectBtn" class="btn primary">Unlock</button>
+          </div>
+          <div id="codecWarning" class="warn-box hidden"></div>
+          <div class="overlay-hint">
+            Tip: For &lt;15 ms latency and automatic WebCodecs over USB, run <code>dexpro-connect.py</code> or <code>adb forward tcp:8080 tcp:8080</code> and open <code>http://127.0.0.1:8080</code>.
+          </div>
+        </div>
+      </div>
+
+      <div id="dropOverlay" class="drop-overlay hidden">
+        <div class="drop-card">Drop files to send straight to <strong>Downloads/DexPro</strong> on your phone</div>
+      </div>
+
+      <div id="toast" class="toast hidden"></div>
+    </div>
+
+    <header id="toolbar" class="toolbar">
+      <div class="tb-group">
+        <span class="status-dot" id="statusDot"></span>
+        <span class="tb-brand">DexPro</span>
+        <span class="pill" id="statRes">1920×1080</span>
+        <span class="pill" id="statFps">0 fps</span>
+        <span class="pill" id="statBitrate">0.0 Mbps</span>
+        <span class="pill" id="statRtt">-- ms</span>
+        <span class="pill muted" id="statDrops">drop 0</span>
+        <span class="pill accent" id="statCodec">H.264</span>
+      </div>
+
+      <div class="tb-group">
+        <select id="presetSelect" title="Stream Quality">
+          <option value="USB_TURBO">1080p60 · 20 Mbps (USB)</option>
+          <option value="WIFI_CRISP" selected>1080p60 · 14 Mbps (Crisp)</option>
+          <option value="WIFI_BALANCED">1080p60 · 8 Mbps (Balanced)</option>
+          <option value="WIFI_STABLE_30">1080p30 · 6 Mbps (Stable)</option>
+          <option value="FALLBACK_720">720p60 · 4 Mbps (Fallback)</option>
+        </select>
+
+        <button class="btn icon" id="btnAudio" title="Toggle Phone Audio">🔇</button>
+        <button class="btn icon" id="btnApps" title="App Launcher">⊞</button>
+        <button class="btn icon" id="btnClipboard" title="Clipboard Sync">📋</button>
+        <button class="btn icon" id="btnUpload" title="Send File to Phone">⬆</button>
+        <button class="btn icon" id="btnShot" title="Save 1080p Screenshot">📷</button>
+        <button class="btn icon" id="btnKeyframe" title="Force Instant Keyframe">↻</button>
+        <button class="btn icon" id="btnScale" title="Toggle Fit / Fill">⤢</button>
+        <button class="btn icon" id="btnFullscreen" title="Fullscreen Desktop">⛶</button>
+        <span class="divider"></span>
+        <button class="btn nav" id="btnBack" title="Back (Esc / Right-click)">◀</button>
+        <button class="btn nav" id="btnHome" title="Home (Middle-click)">●</button>
+        <button class="btn nav" id="btnRecents" title="Recents">▢</button>
+        <button class="btn nav" id="btnNotif" title="Notifications">▾</button>
+      </div>
+    </header>
+
+    <aside id="appsDrawer" class="drawer hidden">
+      <div class="drawer-header">
+        <strong>Phone Apps</strong>
+        <input id="appSearch" type="search" placeholder="Search apps…" />
+        <button class="btn icon" id="closeApps">✕</button>
+      </div>
+      <div id="appsGrid" class="apps-grid"></div>
+    </aside>
+
+    <aside id="clipPanel" class="drawer compact hidden">
+      <div class="drawer-header">
+        <strong>Clipboard Sync</strong>
+        <button class="btn icon" id="closeClip">✕</button>
+      </div>
+      <textarea id="clipText" rows="4" placeholder="Paste text to send to phone, or pull phone clipboard…"></textarea>
+      <div class="row-actions">
+        <button class="btn primary" id="btnClipPush">Send to Phone</button>
+        <button class="btn" id="btnClipPull">Pull from Phone</button>
+      </div>
+    </aside>
+
+    <input id="fileInput" type="file" multiple class="hidden" />
+  </div>
+
+  <script src="/receiver.js"></script>
+</body>
+</html>
