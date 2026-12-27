@@ -7,6 +7,9 @@ on:
     branches: [ main ]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -36,8 +39,23 @@ jobs:
       - name: Build Debug APK
         run: gradle assembleDebug --stacktrace
 
-      - name: Upload DexPro Debug APK
+      - name: Upload DexPro Debug APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: DexPro-1080p60-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Publish Direct APK Release
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk DexPro-debug.apk
+          if gh release view v1.0.0 >/dev/null 2>&1; then
+            gh release upload v1.0.0 DexPro-debug.apk --clobber
+          else
+            gh release create v1.0.0 DexPro-debug.apk \
+              --title "DexPro v1.0.0 — 1080p60 Desktop Mode" \
+              --notes "Direct APK download for DexPro v1.0.0 (locked 1080p60 hardware H.264/HEVC streaming, WebCodecs receiver, USB-C/HDMI external monitor desktop shell, Trackpad, optional Shizuku/ADB boost)." \
+              --latest
+          fi
