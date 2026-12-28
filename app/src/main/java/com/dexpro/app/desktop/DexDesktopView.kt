@@ -56,7 +56,7 @@ import java.util.Locale
 @SuppressLint("ViewConstructor")
 class DexDesktopView(
     context: Context,
-    private val display: Display,
+    private val targetDisplay: Display,
     private var desktopW: Int,
     private var desktopH: Int,
     private val isOnPhoneMiracastMode: Boolean,
