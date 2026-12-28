@@ -51,18 +51,22 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           cp app/build/outputs/apk/debug/app-debug.apk DexPro-debug.apk
+          cat << 'NOTES' > release-notes.md
+          Works on ANY laptop, PC, Mac, Smart TV, or projector with zero flags or setup!
+
+          - **Universal HTTP Casting (MSE fMP4)**: open `http://<phone-ip>:8080` on Chrome, Edge, Firefox, Safari, iPad, Smart TV, or Projector — NO adb, NO chrome://flags needed!
+          - **Smart TV / Projector Mode (`/tv`)**: zero-clutter fullscreen mode with remote OK support
+          - **VLC / Media Player Stream (`/live.mp4`)**: paste directly into VLC, mpv, or projector URL player
+          - **USB-C Turbo WebCodecs (<15 ms)**: auto-enabled on `http://127.0.0.1:8080`
+          - **Built-in Scannable QR Code** + **One-tap Smart View / Miracast Cast button**
+          - **mDNS LAN discovery** + **auto Wi-Fi / Hotspot IP refresh**
+          NOTES
           if gh release view v1.1.0 >/dev/null 2>&1; then
             gh release upload v1.1.0 DexPro-debug.apk --clobber
+            gh release edit v1.1.0 --notes-file release-notes.md --latest
           else
             gh release create v1.1.0 DexPro-debug.apk \
               --title "DexPro v1.1.0 — Universal 1080p60 Casting & Desktop Mode" \
-              --notes "Works on ANY laptop, PC, Mac, Smart TV, or projector with zero flags or setup!
-
-- **Universal HTTP Casting (MSE fMP4)**: open \`http://<phone-ip>:8080\` on Chrome, Edge, Firefox, Safari, iPad, Smart TV, or Projector — NO adb, NO chrome://flags needed!
-- **Smart TV / Projector Mode (\`/tv\`)**: zero-clutter fullscreen mode with remote OK support
-- **VLC / Media Player Stream (\`/live.mp4\`)**: paste directly into VLC, mpv, or projector URL player
-- **USB-C Turbo WebCodecs (<15 ms)**: auto-enabled on \`http://127.0.0.1:8080\`
-- **Built-in Scannable QR Code** + **One-tap Smart View / Miracast Cast button**
-- **mDNS LAN discovery** + **auto Wi-Fi / Hotspot IP refresh**" \
+              --notes-file release-notes.md \
               --latest
           fi
