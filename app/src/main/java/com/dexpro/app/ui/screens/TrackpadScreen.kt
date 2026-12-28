@@ -3,8 +3,8 @@ package com.dexpro.app.ui.screens
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,8 +20,6 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Layers
-import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Send
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -43,18 +41,16 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.dexpro.app.input.DexAccessibilityService
 import com.dexpro.app.ui.theme.DexColors
+import com.dexpro.app.util.DexEventBus
 
 @Composable
-fun TrackpadScreen(accessibilityActive: Boolean) {
+fun TrackpadScreen(desktopConnected: Boolean) {
     var oledDim by remember { mutableStateOf(false) }
     var textDraft by remember { mutableStateOf("") }
     var cursorX by remember { mutableFloatStateOf(0.5f) }
     var cursorY by remember { mutableFloatStateOf(0.5f) }
-    var statusLabel by remember { mutableStateOf("Tap, drag, or swipe to scroll") }
-
-    val a11y = DexAccessibilityService.instance
+    var statusLabel by remember { mutableStateOf("Glide finger to move cursor • Tap to click") }
 
     Column(
         modifier = Modifier
@@ -76,51 +72,40 @@ fun TrackpadScreen(accessibilityActive: Boolean) {
                     color = if (oledDim) Color(0xFF475569) else DexColors.TextPrimary
                 )
                 Text(
-                    if (accessibilityActive) statusLabel else "Enable AccessibilityService on Home to control gestures",
+                    if (desktopConnected) statusLabel else "Start DeX Desktop or connect an HDMI monitor first",
                     fontSize = 11.sp,
-                    color = if (accessibilityActive) DexColors.Cyan else DexColors.Amber
+                    color = if (desktopConnected) DexColors.Cyan else DexColors.Amber
                 )
             }
             IconButton(onClick = { oledDim = !oledDim }) {
-                Icon(
-                    Icons.Rounded.DarkMode,
-                    "OLED Dim Saver",
-                    tint = if (oledDim) DexColors.Cyan else DexColors.TextSecondary
-                )
+                Icon(Icons.Rounded.DarkMode, "OLED Saver", tint = if (oledDim) DexColors.Cyan else DexColors.TextSecondary)
             }
         }
 
-        // Main touch surface
+        // Precision laptop-style trackpad surface (zero AccessibilityService!)
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
-                .pointerInput(accessibilityActive) {
+                .pointerInput(Unit) {
                     detectTapGestures(
                         onTap = {
-                            statusLabel = "Left Click (${(cursorX * 100).toInt()}%, ${(cursorY * 100).toInt()}%)"
-                            a11y?.performTapNormalized(cursorX, cursorY, 45L)
-                        },
-                        onDoubleTap = {
-                            statusLabel = "Double Click"
-                            a11y?.performTapNormalized(cursorX, cursorY, 40L)
-                            a11y?.performTapNormalized(cursorX, cursorY, 40L)
+                            statusLabel = "Left Click"
+                            DexEventBus.activeInputSink?.onTap(cursorX, cursorY)
                         },
                         onLongPress = {
-                            statusLabel = "Long Press / Context"
-                            a11y?.performTapNormalized(cursorX, cursorY, 550L)
+                            statusLabel = "Right Click Menu"
+                            DexEventBus.activeInputSink?.onDown(cursorX, cursorY, 2)
                         }
                     )
                 }
-                .pointerInput(accessibilityActive) {
-                    detectVerticalDragGestures { _, dragAmount ->
-                        val dyNorm = (dragAmount / size.height.coerceAtLeast(1)) * 1.4f
-                        cursorY = (cursorY + dyNorm).coerceIn(0.05f, 0.95f)
-                        statusLabel = if (dragAmount > 0) "Scroll Up / Drag Down" else "Scroll Down / Drag Up"
-                        if (kotlin.math.abs(dragAmount) > 18f) {
-                            val dir = if (dragAmount > 0) 0.14f else -0.14f
-                            a11y?.performSwipeNormalized(0.5f, 0.5f, 0.5f, (0.5f + dir).coerceIn(0.1f, 0.9f), 120L)
-                        }
+                .pointerInput(Unit) {
+                    detectDragGestures { _, drag ->
+                        val dx = (drag.x / size.width.coerceAtLeast(1)) * 1.45f
+                        val dy = (drag.y / size.height.coerceAtLeast(1)) * 1.45f
+                        cursorX = (cursorX + dx).coerceIn(0f, 1f)
+                        cursorY = (cursorY + dy).coerceIn(0f, 1f)
+                        DexEventBus.activeInputSink?.onMove(cursorX, cursorY)
                     }
                 },
             shape = RoundedCornerShape(22.dp),
@@ -129,9 +114,9 @@ fun TrackpadScreen(accessibilityActive: Boolean) {
         ) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text(
-                    if (oledDim) "OLED Saver Active" else "TOUCH SURFACE\nTap = Click  •  Long-press = Hold  •  Drag = Scroll",
+                    if (oledDim) "OLED Saver Active" else "TRACKPAD\nSlide = Cursor  •  Tap = Click  •  Hold = Right Menu",
                     fontSize = 13.sp,
-                    color = if (oledDim) Color(0xFF1E293B) else DexColors.TextSecondary.copy(alpha = 0.65f)
+                    color = if (oledDim) Color(0xFF1E293B) else DexColors.TextSecondary.copy(alpha = 0.68f)
                 )
             }
         }
@@ -141,7 +126,7 @@ fun TrackpadScreen(accessibilityActive: Boolean) {
             Button(
                 onClick = {
                     statusLabel = "Left Click"
-                    a11y?.performTapNormalized(0.5f, 0.5f, 45L)
+                    DexEventBus.activeInputSink?.onTap(cursorX, cursorY)
                 },
                 modifier = Modifier.weight(1f).height(46.dp),
                 shape = RoundedCornerShape(12.dp),
@@ -149,16 +134,16 @@ fun TrackpadScreen(accessibilityActive: Boolean) {
             ) { Text("Left Click") }
             Button(
                 onClick = {
-                    statusLabel = "Right Click → Back"
-                    a11y?.performGlobal("back")
+                    statusLabel = "Right Click Menu"
+                    DexEventBus.activeInputSink?.onDown(cursorX, cursorY, 2)
                 },
                 modifier = Modifier.weight(1f).height(46.dp),
                 shape = RoundedCornerShape(12.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = DexColors.SurfaceElevated, contentColor = DexColors.TextPrimary)
-            ) { Text("Right (Back)") }
+            ) { Text("Right Click") }
         }
 
-        // Quick keyboard sender
+        // Keyboard sender
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -167,38 +152,33 @@ fun TrackpadScreen(accessibilityActive: Boolean) {
             OutlinedTextField(
                 value = textDraft,
                 onValueChange = { textDraft = it },
-                placeholder = { Text("Type text to send…", fontSize = 12.sp) },
+                placeholder = { Text("Type text onto DeX desktop…", fontSize = 12.sp) },
                 singleLine = true,
                 modifier = Modifier.weight(1f)
             )
             IconButton(onClick = {
                 if (textDraft.isNotEmpty()) {
-                    a11y?.injectText(textDraft)
+                    DexEventBus.activeInputSink?.onText(textDraft)
                     textDraft = ""
-                    statusLabel = "Text sent"
+                    statusLabel = "Sent text"
                 }
             }) {
                 Icon(Icons.Rounded.Send, "Send text", tint = DexColors.Cyan)
             }
         }
 
-        // Android desktop navigation strip
         Surface(
             shape = RoundedCornerShape(16.dp),
             color = DexColors.Surface,
             border = BorderStroke(1.dp, DexColors.Border)
         ) {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 8.dp),
+                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly
             ) {
-                NavIconBtn(Icons.AutoMirrored.Rounded.ArrowBack, "Back") { a11y?.performGlobal("back") }
-                NavIconBtn(Icons.Rounded.Home, "Home") { a11y?.performGlobal("home") }
-                NavIconBtn(Icons.Rounded.Layers, "Recents") { a11y?.performGlobal("recents") }
-                NavIconBtn(Icons.Rounded.Notifications, "Shade") { a11y?.performGlobal("notifications") }
-                NavIconBtn(Icons.Rounded.Lock, "Lock") { a11y?.performGlobal("lock") }
+                NavIconBtn(Icons.AutoMirrored.Rounded.ArrowBack, "Back") { DexEventBus.activeInputSink?.onAction("back") }
+                NavIconBtn(Icons.Rounded.Home, "Desktop") { DexEventBus.activeInputSink?.onAction("home") }
+                NavIconBtn(Icons.Rounded.Layers, "Apps") { DexEventBus.activeInputSink?.onAction("recents") }
             }
         }
         Spacer(Modifier.height(4.dp))
@@ -206,15 +186,9 @@ fun TrackpadScreen(accessibilityActive: Boolean) {
 }
 
 @Composable
-private fun NavIconBtn(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    label: String,
-    onClick: () -> Unit
-) {
+private fun NavIconBtn(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit) {
     Column(
-        modifier = Modifier
-            .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 4.dp),
+        modifier = Modifier.clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Icon(icon, label, tint = DexColors.TextPrimary)

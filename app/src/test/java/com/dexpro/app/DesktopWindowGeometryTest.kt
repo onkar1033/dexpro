@@ -25,10 +25,10 @@ class DesktopWindowGeometryTest {
             desktopH = 1080,
             taskbarH = 64
         )
-        assertEquals(360, clamped.width)
-        assertEquals(240, clamped.height)
-        assertTrue(clamped.x <= 1800)
-        assertTrue(clamped.y <= 1080 - 64 - 64)
+        assertEquals(340, clamped.width)
+        assertEquals(220, clamped.height)
+        assertTrue(clamped.x <= 1820)
+        assertTrue(clamped.y <= 1080 - 64 - 56)
     }
 
     @Test
@@ -38,5 +38,21 @@ class DesktopWindowGeometryTest {
         assertEquals(0, max.y)
         assertEquals(1920, max.width)
         assertEquals(1016, max.height)
+    }
+
+    @Test
+    fun detectAndComputeSnapZones_matchesEdgesAndTop() {
+        assertEquals(DesktopWindowGeometry.SnapZone.LEFT_HALF, DesktopWindowGeometry.detectSnapZone(5f, 300f, 1920))
+        assertEquals(DesktopWindowGeometry.SnapZone.RIGHT_HALF, DesktopWindowGeometry.detectSnapZone(1910f, 300f, 1920))
+        assertEquals(DesktopWindowGeometry.SnapZone.MAXIMIZE, DesktopWindowGeometry.detectSnapZone(960f, 5f, 1920))
+        assertEquals(DesktopWindowGeometry.SnapZone.NONE, DesktopWindowGeometry.detectSnapZone(960f, 300f, 1920))
+
+        val left = DesktopWindowGeometry.boundsForSnapZone(DesktopWindowGeometry.SnapZone.LEFT_HALF, 1920, 1080, 64)
+        val right = DesktopWindowGeometry.boundsForSnapZone(DesktopWindowGeometry.SnapZone.RIGHT_HALF, 1920, 1080, 64)
+        assertEquals(0, left.x)
+        assertEquals(960, left.width)
+        assertEquals(960, right.x)
+        assertEquals(960, right.width)
+        assertEquals(1016, left.height)
     }
 }

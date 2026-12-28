@@ -1,7 +1,5 @@
 <resources>
     <string name="app_name">DexPro</string>
-    <string name="accessibility_service_label">DexPro Desktop Input</string>
-    <string name="accessibility_service_description">Enables low-latency mouse clicks, drags, scrolling, keyboard shortcuts, and text input from your PC, browser receiver, or DexPro trackpad.</string>
-    <string name="notification_channel_name">DexPro Streaming Service</string>
-    <string name="notification_channel_description">Keeps your 1080p60 desktop stream and external display session alive without dropouts.</string>
+    <string name="notification_channel_name">DexPro Desktop Service</string>
+    <string name="notification_channel_description">Keeps your 1080p60 DeX Desktop stream and external monitor session running smoothly with zero drops.</string>
 </resources>

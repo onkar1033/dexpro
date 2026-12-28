@@ -91,8 +91,9 @@ class VideoStreamEncoder(
                 setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, config.keyframeIntervalSec.coerceIn(1, 5))
                 // Repeat frame after 100ms so static desktop text stays crisp and receiver never stalls
                 setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, 100_000L)
-                // Realtime priority for minimum glass-to-glass latency
+                // Realtime priority + locked operating rate for zero micro-stutter
                 setInteger(MediaFormat.KEY_PRIORITY, 0)
+                setInteger(MediaFormat.KEY_OPERATING_RATE, config.targetFps)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                     setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
                 }

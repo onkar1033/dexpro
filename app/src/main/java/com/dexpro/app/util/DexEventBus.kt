@@ -8,10 +8,21 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 
 /**
- * Process-wide reactive state hub shared cleanly between DexForegroundService,
- * DexAccessibilityService, ExternalDesktopPresentation, and Compose UI.
+ * Process-wide reactive hub connecting DexForegroundService, DexDesktopActivity,
+ * DexDesktopPresentation, and Compose UI with zero leaks and zero AccessibilityService dependency.
  */
 object DexEventBus {
+
+    interface DesktopInputSink {
+        fun onMove(normX: Float, normY: Float)
+        fun onDown(normX: Float, normY: Float, button: Int)
+        fun onUp(normX: Float, normY: Float)
+        fun onTap(normX: Float, normY: Float)
+        fun onScroll(normX: Float, normY: Float, dy: Float)
+        fun onText(text: String)
+        fun onKey(key: String)
+        fun onAction(action: String)
+    }
 
     private val _telemetry = MutableStateFlow(StreamTelemetry())
     val telemetry: StateFlow<StreamTelemetry> = _telemetry.asStateFlow()
@@ -19,23 +30,20 @@ object DexEventBus {
     private val _logs = MutableStateFlow<List<LogEntry>>(emptyList())
     val logs: StateFlow<List<LogEntry>> = _logs.asStateFlow()
 
-    private val _accessibilityActive = MutableStateFlow(false)
-    val accessibilityActive: StateFlow<Boolean> = _accessibilityActive.asStateFlow()
+    private val _activeDesktopAttached = MutableStateFlow(false)
+    val activeDesktopAttached: StateFlow<Boolean> = _activeDesktopAttached.asStateFlow()
 
-    private val _trackpadRequested = MutableStateFlow(false)
-    val trackpadRequested: StateFlow<Boolean> = _trackpadRequested.asStateFlow()
+    @Volatile
+    var activeInputSink: DesktopInputSink? = null
+        private set
+
+    fun attachDesktopInputSink(sink: DesktopInputSink?) {
+        activeInputSink = sink
+        _activeDesktopAttached.value = sink != null
+    }
 
     fun updateTelemetry(transform: (StreamTelemetry) -> StreamTelemetry) {
         _telemetry.update(transform)
-    }
-
-    fun setAccessibilityActive(active: Boolean) {
-        _accessibilityActive.value = active
-        log("Input", if (active) "Accessibility input service connected" else "Accessibility input service disconnected")
-    }
-
-    fun requestTrackpad(open: Boolean) {
-        _trackpadRequested.value = open
     }
 
     fun log(tag: String, message: String, isError: Boolean = false) {

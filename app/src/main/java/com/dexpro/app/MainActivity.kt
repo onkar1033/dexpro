@@ -40,6 +40,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.core.content.ContextCompat
+import com.dexpro.app.desktop.DexDesktopActivity
+import com.dexpro.app.model.StreamMode
 import com.dexpro.app.service.DexForegroundService
 import com.dexpro.app.shizuku.ShizukuBridge
 import com.dexpro.app.ui.screens.DesktopScreen
@@ -54,16 +56,13 @@ import com.dexpro.app.util.DexEventBus
 private data class NavTab(val label: String, val icon: ImageVector)
 
 class MainActivity : ComponentActivity() {
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-
         val prefs = (application as DexProApp).preferences
         if (prefs.config.value.keepScreenAwake) {
             window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         }
-
         setContent {
             DexProTheme {
                 DexProRoot(activity = this)
@@ -77,7 +76,7 @@ private fun DexProRoot(activity: Activity) {
     val prefs = remember { (activity.application as DexProApp).preferences }
     val config by prefs.config.collectAsState()
     val telemetry by DexEventBus.telemetry.collectAsState()
-    val accessibilityActive by DexEventBus.accessibilityActive.collectAsState()
+    val desktopConnected by DexEventBus.activeDesktopAttached.collectAsState()
     val logs by DexEventBus.logs.collectAsState()
 
     var selectedTab by remember { mutableIntStateOf(0) }
@@ -85,7 +84,7 @@ private fun DexProRoot(activity: Activity) {
 
     val runtimePermLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
-    ) { /* Permissions are checked dynamically when streaming starts */ }
+    ) {}
 
     val projectionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -97,8 +96,6 @@ private fun DexProRoot(activity: Activity) {
                 putExtra(DexForegroundService.EXTRA_RESULT_DATA, result.data)
             }
             ContextCompat.startForegroundService(activity, svcIntent)
-        } else {
-            DexEventBus.log("Projection", "Screen capture permission canceled by user", isError = true)
         }
     }
 
@@ -112,13 +109,15 @@ private fun DexProRoot(activity: Activity) {
         if (ContextCompat.checkSelfPermission(activity, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             toRequest.add(Manifest.permission.RECORD_AUDIO)
         }
-        if (toRequest.isNotEmpty()) {
-            runtimePermLauncher.launch(toRequest.toTypedArray())
-        }
+        if (toRequest.isNotEmpty()) runtimePermLauncher.launch(toRequest.toTypedArray())
+    }
+
+    val launchFullscreenDex: () -> Unit = {
+        activity.startActivity(Intent(activity, DexDesktopActivity::class.java))
     }
 
     val startStream: () -> Unit = {
-        if (config.streamMode == com.dexpro.app.model.StreamMode.DESKTOP) {
+        if (config.streamMode == StreamMode.DESKTOP) {
             val svcIntent = Intent(activity, DexForegroundService::class.java).apply {
                 action = DexForegroundService.ACTION_START_DESKTOP_STREAM
             }
@@ -130,23 +129,24 @@ private fun DexProRoot(activity: Activity) {
     }
 
     val stopStream: () -> Unit = {
-        val stopIntent = Intent(activity, DexForegroundService::class.java).apply {
+        activity.startService(Intent(activity, DexForegroundService::class.java).apply {
             action = DexForegroundService.ACTION_STOP_STREAM
-        }
-        activity.startService(stopIntent)
+        })
     }
 
     val launchExternalDesktop: () -> Unit = {
-        val extIntent = Intent(activity, DexForegroundService::class.java).apply {
-            action = DexForegroundService.ACTION_START_EXTERNAL_DESKTOP
-        }
-        ContextCompat.startForegroundService(activity, extIntent)
+        ContextCompat.startForegroundService(
+            activity,
+            Intent(activity, DexForegroundService::class.java).apply {
+                action = DexForegroundService.ACTION_START_EXTERNAL_DESKTOP
+            }
+        )
     }
 
     val tabs = remember {
         listOf(
-            NavTab("Stream", Icons.Rounded.Cast),
-            NavTab("Desktop", Icons.Rounded.DesktopWindows),
+            NavTab("DeX", Icons.Rounded.Cast),
+            NavTab("Apps", Icons.Rounded.DesktopWindows),
             NavTab("Trackpad", Icons.Rounded.TouchApp),
             NavTab("Settings", Icons.Rounded.Settings),
             NavTab("Diag", Icons.Rounded.MonitorHeart)
@@ -175,17 +175,13 @@ private fun DexProRoot(activity: Activity) {
             }
         }
     ) { padding ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-        ) {
+        Box(modifier = Modifier.fillMaxSize().padding(padding)) {
             when (selectedTab) {
                 0 -> HomeScreen(
                     config = config,
                     telemetry = telemetry,
-                    accessibilityActive = accessibilityActive,
                     shizukuStatus = shizukuStatus,
+                    onLaunchFullscreenDex = launchFullscreenDex,
                     onSelectStreamMode = { mode -> prefs.update { it.copy(streamMode = mode) } },
                     onStartStream = startStream,
                     onStopStream = stopStream,
@@ -195,7 +191,7 @@ private fun DexProRoot(activity: Activity) {
                     onOpenDesktop = { selectedTab = 1 }
                 )
                 1 -> DesktopScreen()
-                2 -> TrackpadScreen(accessibilityActive = accessibilityActive)
+                2 -> TrackpadScreen(desktopConnected = desktopConnected)
                 3 -> SettingsScreen(
                     config = config,
                     shizukuStatus = shizukuStatus,

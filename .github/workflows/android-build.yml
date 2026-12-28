@@ -23,6 +23,12 @@ jobs:
           distribution: temurin
           java-version: '21'
 
+      - name: Persist Debug Signing Keystore
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: dexpro-debug-keystore-v2
+
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
@@ -39,10 +45,10 @@ jobs:
       - name: Build Debug APK
         run: gradle assembleDebug --stacktrace
 
-      - name: Upload DexPro Debug APK Artifact
+      - name: Upload DexPro v2.0.0 APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: DexPro-1080p60-debug-apk
+          name: DexPro-v2.0.0-apk
           path: app/build/outputs/apk/debug/app-debug.apk
 
       - name: Publish Direct APK Release
@@ -50,23 +56,23 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          cp app/build/outputs/apk/debug/app-debug.apk DexPro-debug.apk
+          cp app/build/outputs/apk/debug/app-debug.apk DexPro-v2.0.0.apk
           cat << 'NOTES' > release-notes.md
-          **TRUE independent 1080p60 Samsung DeX Desktop Mode** — NOT just phone screen mirroring!
+          **DexPro 2.0** — Flagship zero-lag Samsung DeX–style desktop built for **Projectors / Miracast / Smart View**, **Laptops**, **TVs**, and **HDMI monitors** — **NO PC required to install!**
 
-          - **Independent 1920x1080 Landscape Desktop (`DeX Desktop` mode, default!)**: creates a dedicated virtual desktop display while your phone stays completely separate and free — **zero MediaProjection popup!**
-          - **Floating Draggable Windows**: Desktop Browser (desktop UA + YouTube/Google/GitHub/Gmail bookmarks), Files Explorer (`Downloads/DexPro`), persistent Notes, and Live System Monitor
-          - **Real Mouse Cursor + Right-Click Context Menu**: move cursor, drag windows, scroll, and type into browser/notes with **ZERO AccessibilityService required!**
-          - **Works on EVERY device**: laptops, PCs, Macs, Smart TVs (`/tv`), projectors, VLC (`/live.mp4`), and HDMI/USB-C external monitors
-          - **Mirror Phone toggle**: switch to raw phone screen mirroring + internal audio anytime
-          - **Scannable QR Code** + **One-tap Smart View / Miracast Cast button**
+          - **Installs cleanly without a PC**: removed `BIND_ACCESSIBILITY_SERVICE` & `QUERY_ALL_PACKAGES` (no more Google Play Protect hard block in India!), fresh package ID `com.dexpro.desktop` (no conflict with old installs!), and persistent CI signing keystore for seamless future updates!
+          - **Full-Screen Zero-Lag DeX Desktop (`120 Hz`)**: turns your phone into a flagship landscape desktop — cast via **Smart View / Miracast** straight to any projector or TV with zero encoding lag!
+          - **One UI 7 Glassmorphic Dock + 4 Wallpapers** (Midnight Aurora, One UI Dusk, Emerald Nebula, Matte Graphite)
+          - **Floating, Draggable, Resizable, Edge-Snapping Windows**: drag to left/right edge for half-screen snap, top edge for fullscreen maximize!
+          - **7 Built-in Desktop Apps**: DeX Browser (desktop UA + YouTube/Google/Gmail/GitHub), My Files, auto-saved Notes Studio, Calculator, Presentation Clock & Timer, live System Monitor, and DeX Settings
+          - **Still includes Universal 1080p60 Browser Streaming** (MSE fMP4 + WebCodecs + QR code + `/tv` + `/live.mp4`)
           NOTES
-          if gh release view v1.2.0 >/dev/null 2>&1; then
-            gh release upload v1.2.0 DexPro-debug.apk --clobber
-            gh release edit v1.2.0 --notes-file release-notes.md --latest
+          if gh release view v2.0.0 >/dev/null 2>&1; then
+            gh release upload v2.0.0 DexPro-v2.0.0.apk --clobber
+            gh release edit v2.0.0 --notes-file release-notes.md --latest
           else
-            gh release create v1.2.0 DexPro-debug.apk \
-              --title "DexPro v1.2.0 — Real 1080p60 DeX Desktop Mode" \
+            gh release create v2.0.0 DexPro-v2.0.0.apk \
+              --title "DexPro v2.0.0 — Flagship Zero-Lag DeX Desktop" \
               --notes-file release-notes.md \
               --latest
           fi

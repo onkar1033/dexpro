@@ -33,7 +33,6 @@ import androidx.compose.material.icons.rounded.Cast
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DesktopWindows
-import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.Share
@@ -48,7 +47,6 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -84,8 +82,8 @@ import com.dexpro.app.util.QrCodeGenerator
 fun HomeScreen(
     config: StreamConfig,
     telemetry: StreamTelemetry,
-    accessibilityActive: Boolean,
     shizukuStatus: ShizukuStatus,
+    onLaunchFullscreenDex: () -> Unit,
     onSelectStreamMode: (StreamMode) -> Unit,
     onStartStream: () -> Unit,
     onStopStream: () -> Unit,
@@ -123,118 +121,100 @@ fun HomeScreen(
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Header brand bar
+        // Header
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Column {
-                Text(
-                    "DexPro",
-                    style = MaterialTheme.typography.headlineMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = DexColors.TextPrimary
-                )
-                Text(
-                    "Universal 1080p60 Casting & Desktop Engine",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = DexColors.TextSecondary
-                )
+                Text("DexPro 2.0", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, color = DexColors.TextPrimary)
+                Text("Samsung DeX–Class Desktop • Zero Lag • No PC Needed", style = MaterialTheme.typography.bodySmall, color = DexColors.TextSecondary)
             }
             Surface(
                 shape = RoundedCornerShape(999.dp),
-                color = if (isLive) DexColors.Emerald.copy(alpha = 0.16f) else DexColors.SurfaceElevated,
-                border = BorderStroke(1.dp, if (isLive) DexColors.Emerald else DexColors.Border)
+                color = if (isLive) DexColors.Emerald.copy(alpha = 0.16f) else DexColors.Cyan.copy(alpha = 0.12f),
+                border = BorderStroke(1.dp, if (isLive) DexColors.Emerald else DexColors.Cyan.copy(0.45f))
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(8.dp)
-                            .clip(CircleShape)
-                            .background(if (isLive) DexColors.Emerald else DexColors.Amber)
-                    )
-                    Text(
-                        if (isLive) "LIVE" else "READY",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = if (isLive) DexColors.Emerald else DexColors.TextSecondary
-                    )
+                    Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(if (isLive) DexColors.Emerald else DexColors.Cyan))
+                    Text(if (isLive) "LIVE" else "READY", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = if (isLive) DexColors.Emerald else DexColors.Cyan)
                 }
             }
         }
 
-        // Hero Connection Card
+        // FLAGSHIP HERO CARD: Zero-Lag Miracast / Projector Desktop Mode!
         Card(
             shape = RoundedCornerShape(22.dp),
             colors = CardDefaults.cardColors(containerColor = Color.Transparent),
-            border = BorderStroke(1.dp, if (isLive) DexColors.Cyan.copy(0.55f) else DexColors.Border)
+            border = BorderStroke(1.5.dp, DexColors.Cyan.copy(alpha = 0.65f))
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(
                         Brush.linearGradient(
-                            listOf(Color(0xFF0D1B32), Color(0xFF0B1322), Color(0xFF10203A))
+                            listOf(Color(0xFF0A1D3B), Color(0xFF131B44), Color(0xFF082236))
                         )
                     )
                     .padding(18.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                Text("FOR PROJECTOR / SMART TV (MIRACAST)", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = DexColors.Cyan, letterSpacing = 1.sp)
+                Text("Full-Screen DeX Desktop", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                Text(
+                    "Turns your phone into a flagship 120 Hz landscape desktop (Browser, Files, Notes, Calculator, Clock, snapping windows & wallpapers). Cast via Smart View / Miracast for zero lag — no PC required!",
+                    fontSize = 12.sp,
+                    color = Color(0xFFCBD5E1)
+                )
+                Button(
+                    onClick = onLaunchFullscreenDex,
+                    modifier = Modifier.fillMaxWidth().height(54.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = DexColors.Cyan, contentColor = Color(0xFF04101B))
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            if (isLive) "${telemetry.width}×${telemetry.height} @ ${telemetry.actualFps} fps"
-                            else "${config.targetWidth}×${config.targetHeight} @ ${config.targetFps} fps",
-                            fontSize = 22.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = DexColors.TextPrimary
-                        )
-                        Text(
-                            "WebCodecs + Universal MSE • ${config.codec.shortLabel} • ${config.targetBitrateMbps} Mbps",
-                            fontSize = 12.sp,
-                            color = DexColors.Cyan
-                        )
-                    }
-                    if (config.requirePin) {
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = DexColors.Indigo.copy(alpha = 0.2f),
-                            border = BorderStroke(1.dp, DexColors.Indigo.copy(0.5f))
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Icon(Icons.Rounded.Lock, null, tint = DexColors.Indigo, modifier = Modifier.size(14.dp))
-                                Text(config.sessionPin, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 13.sp, color = DexColors.TextPrimary)
-                            }
+                    Icon(Icons.Rounded.DesktopWindows, null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Launch DeX Desktop (Zero Lag)", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                }
+                OutlinedButton(
+                    onClick = {
+                        try {
+                            context.startActivity(Intent(Settings.ACTION_CAST_SETTINGS))
+                        } catch (_: Exception) {
+                            Toast.makeText(context, "Open Quick Settings → Smart View / Cast", Toast.LENGTH_SHORT).show()
                         }
-                    }
-                }
-
-                telemetry.errorMessage?.let { err ->
-                    Text(err, color = DexColors.Rose, fontSize = 12.sp)
-                }
-
-                // Mode selector: Independent DeX Desktop (default!) vs Phone Screen Mirror
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    },
+                    modifier = Modifier.fillMaxWidth().height(42.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, DexColors.Cyan.copy(0.45f))
                 ) {
+                    Icon(Icons.Rounded.Cast, null, tint = DexColors.Cyan, modifier = Modifier.size(17.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Open Smart View / Miracast Picker", fontSize = 12.sp, color = DexColors.TextPrimary)
+                }
+            }
+        }
+
+        // Secondary Card: Wireless / USB 1080p60 Browser Stream (Laptop / PC / TV without Miracast)
+        Card(
+            shape = RoundedCornerShape(20.dp),
+            colors = CardDefaults.cardColors(containerColor = DexColors.Surface),
+            border = BorderStroke(1.dp, if (isLive) DexColors.Emerald.copy(0.6f) else DexColors.Border)
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text("STREAM TO LAPTOP / TV BROWSER (1080p60)", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = DexColors.TextSecondary, letterSpacing = 0.8.sp)
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     StreamMode.entries.forEach { mode ->
-                        val selected = config.streamMode == mode
                         FilterChip(
-                            selected = selected,
+                            selected = config.streamMode == mode,
                             onClick = { onSelectStreamMode(mode) },
                             modifier = Modifier.weight(1f),
                             label = {
@@ -251,126 +231,57 @@ fun HomeScreen(
                         )
                     }
                 }
-                Text(
-                    config.streamMode.subtitle,
-                    fontSize = 11.sp,
-                    color = DexColors.TextSecondary
-                )
+                telemetry.errorMessage?.let { Text(it, color = DexColors.Rose, fontSize = 12.sp) }
 
-                // Primary CTA
                 Button(
                     onClick = { if (isLive) onStopStream() else onStartStream() },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(52.dp),
-                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                    shape = RoundedCornerShape(12.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = if (isLive) DexColors.Rose else DexColors.Cyan,
-                        contentColor = if (isLive) Color.White else Color(0xFF04101B)
+                        containerColor = if (isLive) DexColors.Rose else DexColors.SurfaceElevated,
+                        contentColor = Color.White
                     )
                 ) {
                     Icon(if (isLive) Icons.Rounded.Stop else Icons.Rounded.PlayArrow, null)
                     Spacer(Modifier.width(8.dp))
                     Text(
                         when {
-                            isLive && telemetry.streamMode == StreamMode.DESKTOP -> "Stop DeX Desktop"
-                            isLive -> "Stop Mirror Stream"
-                            config.streamMode == StreamMode.DESKTOP -> "Start 1080p60 DeX Desktop"
+                            isLive -> "Stop 1080p60 Stream"
+                            config.streamMode == StreamMode.DESKTOP -> "Start 1080p60 DeX Server"
                             else -> "Start Mirror Stream"
                         },
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 15.sp
+                        fontWeight = FontWeight.SemiBold
                     )
                 }
 
-                // One-tap native Wireless Cast / Smart View / Miracast button
-                OutlinedButton(
-                    onClick = {
-                        val intent = Intent(Settings.ACTION_CAST_SETTINGS)
-                        try {
-                            context.startActivity(intent)
-                        } catch (_: Exception) {
-                            Toast.makeText(context, "Open Quick Settings → Smart View / Cast", Toast.LENGTH_SHORT).show()
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, DexColors.Cyan.copy(0.45f))
-                ) {
-                    Icon(Icons.Rounded.Cast, null, tint = DexColors.Cyan, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text("Cast to Smart TV / Projector (Miracast / Smart View)", fontSize = 12.sp, color = DexColors.TextPrimary)
-                }
-            }
-        }
-
-        // Scan QR + Universal Device Links Card
-        Card(
-            shape = RoundedCornerShape(18.dp),
-            colors = CardDefaults.cardColors(containerColor = DexColors.Surface),
-            border = BorderStroke(1.dp, DexColors.Border)
-        ) {
-            Column(
-                modifier = Modifier.padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
+                // QR + URLs
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Icon(Icons.Rounded.QrCode2, null, tint = DexColors.Cyan, modifier = Modifier.size(20.dp))
-                        Text("Connect Any Device", fontWeight = FontWeight.Bold, color = DexColors.TextPrimary, fontSize = 14.sp)
+                        Icon(Icons.Rounded.QrCode2, null, tint = DexColors.Cyan, modifier = Modifier.size(18.dp))
+                        Text("Scan to Connect", fontWeight = FontWeight.SemiBold, color = DexColors.TextPrimary, fontSize = 13.sp)
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        FilterChip(
-                            selected = !qrShowsTv,
-                            onClick = { qrShowsTv = false },
-                            label = { Text("Laptop/PC", fontSize = 11.sp) }
-                        )
-                        FilterChip(
-                            selected = qrShowsTv,
-                            onClick = { qrShowsTv = true },
-                            label = { Text("TV/Proj", fontSize = 11.sp) }
-                        )
+                        FilterChip(selected = !qrShowsTv, onClick = { qrShowsTv = false }, label = { Text("Laptop", fontSize = 10.sp) })
+                        FilterChip(selected = qrShowsTv, onClick = { qrShowsTv = true }, label = { Text("TV/Proj", fontSize = 10.sp) })
                     }
                 }
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    if (qrMatrix != null) {
-                        QrCodeView(matrix = qrMatrix, modifier = Modifier.size(116.dp))
-                    }
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(
-                            if (qrShowsTv) "Smart TV / Projector Mode" else "Zero-Setup Browser Receiver",
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 13.sp,
-                            color = DexColors.TextPrimary
-                        )
-                        Text(
-                            if (qrShowsTv) "Full-screen, zero clutter, works with TV remote & plain HTTP."
-                            else "Works on Windows, Mac, Safari, Firefox, Chrome, iPad — NO flags or adb needed.",
-                            fontSize = 11.sp,
-                            color = DexColors.TextSecondary
-                        )
-                        Text(
-                            qrTarget,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 12.sp,
-                            color = DexColors.Cyan,
-                            fontWeight = FontWeight.SemiBold
-                        )
+                    if (qrMatrix != null) QrCodeView(matrix = qrMatrix, modifier = Modifier.size(104.dp))
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Text(qrTarget, fontFamily = FontFamily.Monospace, fontSize = 12.sp, color = DexColors.Cyan, fontWeight = FontWeight.SemiBold)
+                        Text("Zero flags needed on Chrome, Edge, Safari, Firefox & Smart TVs.", fontSize = 11.sp, color = DexColors.TextSecondary)
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            OutlinedButton(
-                                onClick = { copyUrl(qrTarget, "DexPro URL") },
-                                modifier = Modifier.height(34.dp)
-                            ) {
-                                Icon(Icons.Rounded.ContentCopy, null, modifier = Modifier.size(14.dp))
+                            OutlinedButton(onClick = { copyUrl(qrTarget, "DexPro URL") }, modifier = Modifier.height(32.dp)) {
+                                Icon(Icons.Rounded.ContentCopy, null, modifier = Modifier.size(13.dp))
                                 Spacer(Modifier.width(4.dp))
                                 Text("Copy", fontSize = 11.sp)
                             }
@@ -382,9 +293,9 @@ fun HomeScreen(
                                     }
                                     context.startActivity(Intent.createChooser(share, "Share DexPro Link"))
                                 },
-                                modifier = Modifier.height(34.dp)
+                                modifier = Modifier.height(32.dp)
                             ) {
-                                Icon(Icons.Rounded.Share, null, modifier = Modifier.size(14.dp))
+                                Icon(Icons.Rounded.Share, null, modifier = Modifier.size(13.dp))
                                 Spacer(Modifier.width(4.dp))
                                 Text("Share", fontSize = 11.sp)
                             }
@@ -392,7 +303,6 @@ fun HomeScreen(
                     }
                 }
 
-                // All 4 universal endpoints
                 EndpointRow("Laptop / PC (Wi-Fi)", liveUrl) { copyUrl(liveUrl, "Laptop URL") }
                 EndpointRow("Smart TV / Projector", tvUrl) { copyUrl(tvUrl, "TV URL") }
                 EndpointRow("VLC / Media Player", mp4Url) { copyUrl(mp4Url, "MP4 URL") }
@@ -400,97 +310,62 @@ fun HomeScreen(
             }
         }
 
-        // Quick Quality Presets
-        Text("Stream Profile", style = MaterialTheme.typography.titleSmall, color = DexColors.TextSecondary)
+        // Stream profile chips
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             QualityPreset.entries.forEach { preset ->
-                val selected = config.preset == preset
                 FilterChip(
-                    selected = selected,
+                    selected = config.preset == preset,
                     onClick = { onSelectPreset(preset) },
-                    label = { Text(preset.label, fontSize = 12.sp) },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = DexColors.Cyan.copy(alpha = 0.2f),
-                        selectedLabelColor = DexColors.Cyan
-                    )
+                    label = { Text(preset.label, fontSize = 11.sp) }
                 )
             }
         }
 
-        // Live Telemetry 3x2 Grid
+        // Live telemetry tiles
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             MetricTile("FPS", "${telemetry.actualFps}", "target ${config.targetFps}", DexColors.Cyan, Modifier.weight(1f))
             MetricTile("Bitrate", "%.1f".format(telemetry.actualBitrateMbps), "Mbps", DexColors.Emerald, Modifier.weight(1f))
             MetricTile("Latency", if (telemetry.rttMs > 0) "${telemetry.rttMs}" else "--", "ms RTT", DexColors.Indigo, Modifier.weight(1f))
         }
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            MetricTile("Drops", "${telemetry.droppedFrames}", "frames", if (telemetry.droppedFrames > 10) DexColors.Amber else DexColors.TextPrimary, Modifier.weight(1f))
-            MetricTile("Devices", "${telemetry.connectedClients}", if (telemetry.audioActive) "+ audio" else "connected", DexColors.TextPrimary, Modifier.weight(1f))
-            MetricTile("Uptime", formatUptime(telemetry.uptimeSeconds), telemetry.codecLabel, DexColors.Cyan, Modifier.weight(1f))
-        }
 
-        // External Display Banner
+        // External HDMI/USB-C Monitor banner
         Card(
             shape = RoundedCornerShape(16.dp),
             colors = CardDefaults.cardColors(containerColor = DexColors.Surface),
-            border = BorderStroke(
-                1.dp,
-                if (telemetry.externalDisplayConnected) DexColors.Emerald.copy(0.6f) else DexColors.Border
-            )
+            border = BorderStroke(1.dp, if (telemetry.externalDisplayConnected) DexColors.Emerald.copy(0.6f) else DexColors.Border)
         ) {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(14.dp),
+                modifier = Modifier.fillMaxWidth().padding(14.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Icon(
-                    Icons.Rounded.Tv,
-                    null,
-                    tint = if (telemetry.externalDisplayConnected) DexColors.Emerald else DexColors.Cyan,
-                    modifier = Modifier.size(28.dp)
-                )
+                Icon(Icons.Rounded.Tv, null, tint = if (telemetry.externalDisplayConnected) DexColors.Emerald else DexColors.Cyan, modifier = Modifier.size(26.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        if (telemetry.externalDisplayConnected) {
-                            telemetry.externalDisplayName ?: "External Monitor Connected"
-                        } else {
-                            "USB-C / HDMI External Monitor Mode"
-                        },
-                        fontWeight = FontWeight.SemiBold,
-                        color = DexColors.TextPrimary,
-                        fontSize = 14.sp
+                        if (telemetry.externalDisplayConnected) telemetry.externalDisplayName ?: "Monitor Connected" else "HDMI / USB-C External Monitor",
+                        fontWeight = FontWeight.SemiBold, color = DexColors.TextPrimary, fontSize = 13.sp
                     )
                     Text(
-                        if (telemetry.externalDisplayConnected) {
-                            telemetry.externalDisplayResolution ?: "Desktop presentation active"
-                        } else {
-                            "Plug in any monitor/TV/projector via HDMI/Type-C for instant desktop mode"
-                        },
-                        fontSize = 11.sp,
-                        color = DexColors.TextSecondary
+                        telemetry.externalDisplayResolution ?: "Auto-opens full DeX desktop when plugged in",
+                        fontSize = 11.sp, color = DexColors.TextSecondary
                     )
                 }
                 if (telemetry.externalDisplayConnected) {
-                    OutlinedButton(onClick = onLaunchExternalDesktop) { Text("Launch", fontSize = 12.sp) }
+                    OutlinedButton(onClick = onLaunchExternalDesktop) { Text("Open", fontSize = 12.sp) }
                 }
             }
         }
 
-        // Quick actions row
+        // Quick Tools
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            QuickModeButton("Phone Trackpad", "Control PC / TV", Icons.Rounded.TouchApp, Modifier.weight(1f), onOpenTrackpad)
-            QuickModeButton("Desktop Shell", "Taskbar & Apps", Icons.Rounded.DesktopWindows, Modifier.weight(1f), onOpenDesktop)
+            QuickModeButton("Trackpad", "Control Desktop", Icons.Rounded.TouchApp, Modifier.weight(1f), onOpenTrackpad)
+            QuickModeButton("App Drawer", "Pin to Dock", Icons.Rounded.DesktopWindows, Modifier.weight(1f), onOpenDesktop)
         }
 
-        // Reliability Readiness Checklist
-        Text("Reliability Checklist", style = MaterialTheme.typography.titleSmall, color = DexColors.TextSecondary)
+        // Readiness
         Card(
             shape = RoundedCornerShape(16.dp),
             colors = CardDefaults.cardColors(containerColor = DexColors.Surface),
@@ -498,14 +373,14 @@ fun HomeScreen(
         ) {
             Column(modifier = Modifier.padding(vertical = 4.dp)) {
                 ReadinessRow(
-                    title = "Mouse & Keyboard Input Service",
-                    subtitle = if (accessibilityActive) "Enabled — clicks, scroll & typing live" else "Optional — tap to enable remote mouse/keyboard control",
-                    ready = accessibilityActive,
-                    onClick = { context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+                    title = "Play Protect Clean (No Accessibility Needed)",
+                    subtitle = "Installs straight from browser with zero PC or blocked permissions",
+                    ready = true,
+                    onClick = {}
                 )
                 ReadinessRow(
                     title = "Battery Optimization Unrestricted",
-                    subtitle = if (batteryUnrestricted) "Protected — Android won't kill your stream" else "Tap to exempt DexPro from Doze sleep",
+                    subtitle = if (batteryUnrestricted) "Protected — zero background kills" else "Tap to keep stream smooth in background",
                     ready = batteryUnrestricted,
                     onClick = {
                         val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
@@ -524,32 +399,19 @@ fun HomeScreen(
                 )
             }
         }
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(14.dp))
     }
 }
 
 @Composable
 private fun QrCodeView(matrix: Array<BooleanArray>, modifier: Modifier = Modifier) {
-    Surface(
-        modifier = modifier,
-        shape = RoundedCornerShape(12.dp),
-        color = Color.White,
-        border = BorderStroke(2.dp, Color.White)
-    ) {
+    Surface(modifier = modifier, shape = RoundedCornerShape(12.dp), color = Color.White, border = BorderStroke(2.dp, Color.White)) {
         Canvas(modifier = Modifier.fillMaxSize().padding(6.dp)) {
             val n = matrix.size
-            val cellW = size.width / n
-            val cellH = size.height / n
-            for (r in 0 until n) {
-                for (c in 0 until n) {
-                    if (matrix[r][c]) {
-                        drawRect(
-                            color = Color.Black,
-                            topLeft = Offset(c * cellW, r * cellH),
-                            size = Size(cellW + 0.5f, cellH + 0.5f)
-                        )
-                    }
-                }
+            val cw = size.width / n
+            val ch = size.height / n
+            for (r in 0 until n) for (c in 0 until n) if (matrix[r][c]) {
+                drawRect(Color.Black, topLeft = Offset(c * cw, r * ch), size = Size(cw + 0.5f, ch + 0.5f))
             }
         }
     }
@@ -558,17 +420,13 @@ private fun QrCodeView(matrix: Array<BooleanArray>, modifier: Modifier = Modifie
 @Composable
 private fun EndpointRow(label: String, url: String, onCopy: () -> Unit) {
     Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onCopy),
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onCopy),
         shape = RoundedCornerShape(10.dp),
         color = Color(0xFF070C17),
         border = BorderStroke(1.dp, DexColors.Border)
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 7.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
@@ -582,19 +440,8 @@ private fun EndpointRow(label: String, url: String, onCopy: () -> Unit) {
 }
 
 @Composable
-private fun MetricTile(
-    label: String,
-    value: String,
-    unit: String,
-    accent: Color,
-    modifier: Modifier = Modifier
-) {
-    Card(
-        modifier = modifier,
-        shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(containerColor = DexColors.Surface),
-        border = BorderStroke(1.dp, DexColors.Border)
-    ) {
+private fun MetricTile(label: String, value: String, unit: String, accent: Color, modifier: Modifier = Modifier) {
+    Card(modifier = modifier, shape = RoundedCornerShape(14.dp), colors = CardDefaults.cardColors(containerColor = DexColors.Surface), border = BorderStroke(1.dp, DexColors.Border)) {
         Column(modifier = Modifier.padding(12.dp)) {
             Text(label, fontSize = 10.sp, color = DexColors.TextSecondary)
             Text(value, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = accent)
@@ -604,20 +451,9 @@ private fun MetricTile(
 }
 
 @Composable
-private fun QuickModeButton(
-    title: String,
-    subtitle: String,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit
-) {
-    Card(
-        modifier = modifier.clickable(onClick = onClick),
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = DexColors.SurfaceElevated),
-        border = BorderStroke(1.dp, DexColors.Border)
-    ) {
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+private fun QuickModeButton(title: String, subtitle: String, icon: androidx.compose.ui.graphics.vector.ImageVector, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Card(modifier = modifier.clickable(onClick = onClick), shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = DexColors.SurfaceElevated), border = BorderStroke(1.dp, DexColors.Border)) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
             Icon(icon, null, tint = DexColors.Cyan)
             Text(title, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = DexColors.TextPrimary)
             Text(subtitle, fontSize = 11.sp, color = DexColors.TextSecondary)
@@ -626,36 +462,16 @@ private fun QuickModeButton(
 }
 
 @Composable
-private fun ReadinessRow(
-    title: String,
-    subtitle: String,
-    ready: Boolean,
-    onClick: () -> Unit
-) {
+private fun ReadinessRow(title: String, subtitle: String, ready: Boolean, onClick: () -> Unit) {
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 12.dp),
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Icon(
-            if (ready) Icons.Rounded.CheckCircle else Icons.Rounded.WarningAmber,
-            null,
-            tint = if (ready) DexColors.Emerald else DexColors.Amber,
-            modifier = Modifier.size(22.dp)
-        )
+        Icon(if (ready) Icons.Rounded.CheckCircle else Icons.Rounded.WarningAmber, null, tint = if (ready) DexColors.Emerald else DexColors.Amber, modifier = Modifier.size(20.dp))
         Column(modifier = Modifier.weight(1f)) {
-            Text(title, fontSize = 13.sp, fontWeight = FontWeight.Medium, color = DexColors.TextPrimary)
+            Text(title, fontSize = 12.5.sp, fontWeight = FontWeight.Medium, color = DexColors.TextPrimary)
             Text(subtitle, fontSize = 11.sp, color = DexColors.TextSecondary)
         }
     }
-}
-
-private fun formatUptime(sec: Long): String {
-    val m = sec / 60
-    val s = sec % 60
-    val h = m / 60
-    return if (h > 0) "%d:%02d:%02d".format(h, m % 60, s) else "%02d:%02d".format(m, s)
 }

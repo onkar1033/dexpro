@@ -105,6 +105,12 @@ class DexPreferences(context: Context) {
         prefs.edit().putString("desktop_notes", text).apply()
     }
 
+    fun getWallpaperIndex(): Int = prefs.getInt("wallpaper_idx", 0).coerceIn(0, 3)
+
+    fun setWallpaperIndex(index: Int) {
+        prefs.edit().putInt("wallpaper_idx", index.coerceIn(0, 3)).apply()
+    }
+
     private fun save(c: StreamConfig) {
         prefs.edit()
             .putString("stream_mode", c.streamMode.name)

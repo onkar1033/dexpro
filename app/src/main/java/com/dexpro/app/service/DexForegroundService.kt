@@ -29,11 +29,11 @@ import com.dexpro.app.DexProApp
 import com.dexpro.app.MainActivity
 import com.dexpro.app.R
 import com.dexpro.app.desktop.DexDesktopPresentation
-import com.dexpro.app.input.DexAccessibilityService
 import com.dexpro.app.model.QualityPreset
 import com.dexpro.app.model.StreamMode
 import com.dexpro.app.model.StreamState
 import com.dexpro.app.server.DexWebServer
+import com.dexpro.app.shizuku.ShizukuBridge
 import com.dexpro.app.stream.AdaptiveBitrateController
 import com.dexpro.app.stream.AudioStreamCapture
 import com.dexpro.app.stream.Fmp4Muxer
@@ -48,11 +48,12 @@ import org.json.JSONObject
 import java.util.concurrent.atomic.AtomicLong
 
 /**
- * Keep-alive foreground service powering BOTH:
- * - Independent 1080p60 DeX Desktop Mode (private VirtualDisplay + DexDesktopPresentation — NO phone mirroring!)
- * - Mirror Phone Screen Mode (MediaProjection + internal audio)
+ * Keep-alive foreground service powering:
+ * - Independent 1080p60 DeX Desktop Mode (private VirtualDisplay + DexDesktopPresentation)
+ * - Mirror Phone Screen Mode (MediaProjection + internal 48kHz audio)
  * - Physical HDMI / USB-C External Monitor Desktop Mode
  * - Universal HTTP/MSE fMP4 + WebCodecs + /tv + /live.mp4 server
+ * - Zero AccessibilityService dependency (Play Protect clean install without a PC!)
  */
 class DexForegroundService : Service() {
 
@@ -155,7 +156,7 @@ class DexForegroundService : Service() {
         when (intent?.action) {
             ACTION_START_DESKTOP_STREAM -> {
                 startForegroundSafe(hasProjection = false)
-                beginStreaming(mode = StreamMode.DESKTOP, resultCode = Activity.RESULT_CANCELED, resultData = null)
+                beginStreaming(StreamMode.DESKTOP, Activity.RESULT_CANCELED, null)
             }
             ACTION_START_STREAM -> {
                 val resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, Activity.RESULT_CANCELED)
@@ -167,7 +168,7 @@ class DexForegroundService : Service() {
                 }
                 startForegroundSafe(hasProjection = true)
                 if (resultCode == Activity.RESULT_OK && resultData != null) {
-                    beginStreaming(mode = StreamMode.MIRROR, resultCode = resultCode, resultData = resultData)
+                    beginStreaming(StreamMode.MIRROR, resultCode, resultData)
                 } else {
                     DexEventBus.updateTelemetry {
                         it.copy(state = StreamState.ERROR, errorMessage = "Screen capture permission was denied.")
@@ -183,9 +184,7 @@ class DexForegroundService : Service() {
                 stopStreaming()
                 stopSelf()
             }
-            ACTION_REQUEST_KEYFRAME -> {
-                videoEncoder?.requestKeyframe()
-            }
+            ACTION_REQUEST_KEYFRAME -> videoEncoder?.requestKeyframe()
         }
         return START_STICKY
     }
@@ -248,7 +247,6 @@ class DexForegroundService : Service() {
         abrController.configure(cfg.targetBitrateMbps, cfg.minBitrateMbps, cfg.adaptiveBitrate)
 
         val dm = resources.displayMetrics
-        // DeX Desktop Mode is ALWAYS crisp 1920×1080 (or target preset) landscape!
         val (streamW, streamH) = if (mode == StreamMode.DESKTOP) {
             if (cfg.lockResolution1080p || cfg.targetWidth >= 1920) 1920 to 1080 else 1280 to 720
         } else {
@@ -305,9 +303,7 @@ class DexForegroundService : Service() {
                 droppedFrames.incrementAndGet()
                 droppedInWindow.incrementAndGet()
             },
-            onRttMeasured = { rtt ->
-                DexEventBus.updateTelemetry { it.copy(rttMs = rtt) }
-            },
+            onRttMeasured = { rtt -> DexEventBus.updateTelemetry { it.copy(rttMs = rtt) } },
             getAppsJson = {
                 JSONArray().apply {
                     AppCatalog.loadLaunchableApps(this@DexForegroundService).forEach { app ->
@@ -373,11 +369,7 @@ class DexForegroundService : Service() {
             }
             projection.registerCallback(object : MediaProjection.Callback() {
                 override fun onStop() {
-                    DexEventBus.log("Projection", "System stopped MediaProjection session")
-                    mainHandler.post {
-                        stopStreaming()
-                        stopSelf()
-                    }
+                    mainHandler.post { stopStreaming(); stopSelf() }
                 }
             }, mainHandler)
             mediaProjection = projection
@@ -392,9 +384,7 @@ class DexForegroundService : Service() {
             displayDensityDpi = density,
             streamWidth = streamW,
             streamHeight = streamH,
-            onEncodedPacket = { packet, isKey, isCfg ->
-                server.broadcastVideo(packet, isKey, isCfg)
-            },
+            onEncodedPacket = { packet, isKey, isCfg -> server.broadcastVideo(packet, isKey, isCfg) },
             onRawAnnexB = { bytes, ptsUs, isKey, isCfg, isHevc ->
                 if (!isHevc) {
                     if (isCfg) {
@@ -403,9 +393,7 @@ class DexForegroundService : Service() {
                         val prevInit = muxer.getInitSegment()
                         muxer.muxVideoSample(bytes, ptsUs, isKey)?.let { seg ->
                             val curInit = muxer.getInitSegment()
-                            if (curInit != null && curInit !== prevInit) {
-                                server.broadcastFmp4Init(curInit)
-                            }
+                            if (curInit != null && curInit !== prevInit) server.broadcastFmp4Init(curInit)
                             server.broadcastFmp4Segment(seg, isKey)
                         }
                     }
@@ -432,37 +420,25 @@ class DexForegroundService : Service() {
             },
             onStatsSample = { fps, mbps, keyframes, frames ->
                 DexEventBus.updateTelemetry {
-                    it.copy(
-                        actualFps = fps,
-                        actualBitrateMbps = mbps,
-                        keyframesSent = keyframes,
-                        framesSent = frames
-                    )
+                    it.copy(actualFps = fps, actualBitrateMbps = mbps, keyframesSent = keyframes, framesSent = frames)
                 }
             },
             onError = { err ->
                 DexEventBus.log("Encoder", err, isError = true)
-                DexEventBus.updateTelemetry {
-                    it.copy(state = StreamState.ERROR, errorMessage = err)
-                }
+                DexEventBus.updateTelemetry { it.copy(state = StreamState.ERROR, errorMessage = err) }
             }
         )
         videoEncoder = encoder
         encoder.start()
 
-        // Internal audio capture requires MediaProjection (Mirror mode)
         if (mode == StreamMode.MIRROR && projection != null && cfg.captureAudio) {
             val audio = AudioStreamCapture(
                 projection = projection,
                 onAudioPacket = { pkt -> server.broadcastAudio(pkt) },
-                onStatusChanged = { active ->
-                    DexEventBus.updateTelemetry { it.copy(audioActive = active) }
-                }
+                onStatusChanged = { active -> DexEventBus.updateTelemetry { it.copy(audioActive = active) } }
             )
             audioCapture = audio
-            if (audio.start()) {
-                DexEventBus.log("Audio", "Internal 48kHz stereo capture active")
-            }
+            if (audio.start()) DexEventBus.log("Audio", "Internal 48kHz stereo capture active")
         }
 
         mainHandler.removeCallbacks(watchdogRunnable)
@@ -472,85 +448,47 @@ class DexForegroundService : Service() {
     private fun handleControlMessage(json: JSONObject, session: DexWebServer.ClientSession) {
         val type = json.optString("type")
         val desktop = if (activeStreamMode == StreamMode.DESKTOP) virtualDesktopPresentation else null
-        val a11y = DexAccessibilityService.instance
 
         when (type) {
             "request_keyframe" -> videoEncoder?.requestKeyframe()
-
-            // Smooth DeX desktop cursor & floating window drag (ZERO AccessibilityService required!)
-            "move" -> {
-                val x = json.optDouble("x", 0.5).toFloat()
-                val y = json.optDouble("y", 0.5).toFloat()
-                desktop?.injectCursorMove(x, y)
-            }
+            "move" -> desktop?.injectCursorMove(json.optDouble("x", 0.5).toFloat(), json.optDouble("y", 0.5).toFloat())
             "mousedown" -> {
                 val x = json.optDouble("x", 0.5).toFloat()
                 val y = json.optDouble("y", 0.5).toFloat()
                 val btn = json.optInt("button", 0)
                 if (desktop != null) {
                     desktop.injectPointerDown(x, y, btn)
-                } else if (btn == 2) {
-                    a11y?.performGlobal("back")
-                } else if (btn == 1) {
-                    a11y?.performGlobal("home")
-                }
-            }
-            "mouseup" -> {
-                val x = json.optDouble("x", 0.5).toFloat()
-                val y = json.optDouble("y", 0.5).toFloat()
-                desktop?.injectPointerUp(x, y)
-            }
-            "scroll" -> {
-                val x = json.optDouble("x", 0.5).toFloat()
-                val y = json.optDouble("y", 0.5).toFloat()
-                val dy = json.optDouble("dy", -0.18).toFloat()
-                if (desktop != null) {
-                    desktop.injectScroll(x, y, dy)
                 } else {
-                    val sy = x.let { y.coerceIn(0.15f, 0.85f) }
-                    a11y?.performSwipeNormalized(x, sy, x, (sy + dy).coerceIn(0.05f, 0.95f), 140L)
+                    tryShizukuInputForMirror(x, y, btn)
                 }
             }
+            "mouseup" -> desktop?.injectPointerUp(json.optDouble("x", 0.5).toFloat(), json.optDouble("y", 0.5).toFloat())
+            "scroll" -> desktop?.injectScroll(
+                json.optDouble("x", 0.5).toFloat(),
+                json.optDouble("y", 0.5).toFloat(),
+                json.optDouble("dy", -0.18).toFloat()
+            )
             "tap" -> {
                 val x = json.optDouble("x", 0.5).toFloat()
                 val y = json.optDouble("y", 0.5).toFloat()
-                val dur = json.optLong("durationMs", 45L)
-                if (desktop != null) desktop.injectTap(x, y) else a11y?.performTapNormalized(x, y, dur)
+                if (desktop != null) desktop.injectTap(x, y) else tryShizukuTap(x, y)
             }
             "swipe" -> {
                 val x1 = json.optDouble("x1", 0.5).toFloat()
                 val y1 = json.optDouble("y1", 0.5).toFloat()
-                val x2 = json.optDouble("x2", 0.5).toFloat()
                 val y2 = json.optDouble("y2", 0.5).toFloat()
-                val dur = json.optLong("durationMs", 160L)
-                if (desktop != null) {
-                    desktop.injectScroll(x1, y1, (y2 - y1))
-                } else {
-                    a11y?.performSwipeNormalized(x1, y1, x2, y2, dur)
-                }
+                if (desktop != null) desktop.injectScroll(x1, y1, y2 - y1)
             }
-            "action" -> {
-                val action = json.optString("action")
-                if (desktop != null) desktop.handleGlobalAction(action) else a11y?.performGlobal(action)
-            }
+            "action" -> desktop?.handleGlobalAction(json.optString("action"))
             "text" -> {
                 val text = json.optString("text")
-                if (text.isNotEmpty()) {
-                    if (desktop != null) desktop.injectText(text) else a11y?.injectText(text)
-                }
+                if (text.isNotEmpty()) desktop?.injectText(text)
             }
-            "key" -> {
-                val key = json.optString("key")
-                if (desktop != null) desktop.injectKey(key) else a11y?.handleSpecialKey(key)
-            }
+            "key" -> desktop?.injectKey(json.optString("key"))
             "launch_app" -> {
                 val pkg = json.optString("package")
-                val adjacent = json.optBoolean("adjacent", true)
                 if (pkg.isNotBlank()) {
-                    mainHandler.post {
-                        AppCatalog.launchApp(this, pkg, adjacentWindow = adjacent)
-                        DexEventBus.log("Desktop", "Launched $pkg")
-                    }
+                    mainHandler.post { AppCatalog.launchApp(this, pkg, adjacentWindow = json.optBoolean("adjacent", true)) }
                 }
             }
             "preset" -> {
@@ -560,10 +498,7 @@ class DexForegroundService : Service() {
                 abrController.configure(preset.bitrateMbps, preset.minBitrateMbps, prefs.config.value.adaptiveBitrate)
                 videoEncoder?.setDynamicBitrate(preset.bitrateMbps * 1_000_000)
                 videoEncoder?.requestKeyframe()
-                DexEventBus.updateTelemetry {
-                    it.copy(targetBitrateMbps = preset.bitrateMbps, targetFps = preset.fps)
-                }
-                DexEventBus.log("Quality", "Switched to ${preset.label}")
+                DexEventBus.updateTelemetry { it.copy(targetBitrateMbps = preset.bitrateMbps, targetFps = preset.fps) }
             }
             "clipboard_push" -> {
                 val text = json.optString("text")
@@ -571,7 +506,6 @@ class DexForegroundService : Service() {
                     val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                     cm.setPrimaryClip(ClipData.newPlainText("DexPro", text))
                     desktop?.injectText(text)
-                    DexEventBus.log("Clipboard", "Received ${text.length} chars from PC")
                 }
             }
             "clipboard_pull" -> {
@@ -584,6 +518,24 @@ class DexForegroundService : Service() {
         }
     }
 
+    private fun tryShizukuTap(normX: Float, normY: Float) {
+        val status = ShizukuBridge.inspectStatus(this)
+        if (!status.permissionGranted) return
+        val dm = resources.displayMetrics
+        val pt = CoordinateMapper.mapNormalizedToDisplay(normX, normY, dm.widthPixels, dm.heightPixels)
+        ShizukuBridge.executeShell("input tap ${pt.x.toInt()} ${pt.y.toInt()}")
+    }
+
+    private fun tryShizukuInputForMirror(normX: Float, normY: Float, button: Int) {
+        val status = ShizukuBridge.inspectStatus(this)
+        if (!status.permissionGranted) return
+        when (button) {
+            2 -> ShizukuBridge.executeShell("input keyevent 4")
+            1 -> ShizukuBridge.executeShell("input keyevent 3")
+            else -> tryShizukuTap(normX, normY)
+        }
+    }
+
     private fun showVirtualDesktopPresentation(display: Display) {
         dismissVirtualDesktopPresentation()
         try {
@@ -591,7 +543,8 @@ class DexForegroundService : Service() {
             val pres = DexDesktopPresentation(
                 outerContext = this,
                 display = display,
-                pinnedPackagesProvider = { prefs.getPinnedPackages() },
+                wallpaperGetter = { prefs.getWallpaperIndex() },
+                wallpaperSetter = { prefs.setWallpaperIndex(it) },
                 notesGetter = { prefs.getDesktopNotes() },
                 notesSetter = { prefs.setDesktopNotes(it) }
             )
@@ -604,10 +557,7 @@ class DexForegroundService : Service() {
     }
 
     private fun dismissVirtualDesktopPresentation() {
-        try {
-            virtualDesktopPresentation?.dismiss()
-        } catch (_: Exception) {
-        }
+        try { virtualDesktopPresentation?.dismiss() } catch (_: Exception) {}
         virtualDesktopPresentation = null
     }
 
@@ -631,11 +581,7 @@ class DexForegroundService : Service() {
         } else {
             dismissExternalPresentation()
             DexEventBus.updateTelemetry {
-                it.copy(
-                    externalDisplayConnected = false,
-                    externalDisplayName = null,
-                    externalDisplayResolution = null
-                )
+                it.copy(externalDisplayConnected = false, externalDisplayName = null, externalDisplayResolution = null)
             }
         }
     }
@@ -647,7 +593,8 @@ class DexForegroundService : Service() {
             val pres = DexDesktopPresentation(
                 outerContext = this,
                 display = display,
-                pinnedPackagesProvider = { prefs.getPinnedPackages() },
+                wallpaperGetter = { prefs.getWallpaperIndex() },
+                wallpaperSetter = { prefs.setWallpaperIndex(it) },
                 notesGetter = { prefs.getDesktopNotes() },
                 notesSetter = { prefs.setDesktopNotes(it) }
             )
@@ -660,10 +607,7 @@ class DexForegroundService : Service() {
     }
 
     private fun dismissExternalPresentation() {
-        try {
-            externalPresentation?.dismiss()
-        } catch (_: Exception) {
-        }
+        try { externalPresentation?.dismiss() } catch (_: Exception) {}
         externalPresentation = null
     }
 
@@ -671,19 +615,12 @@ class DexForegroundService : Service() {
         mainHandler.removeCallbacks(watchdogRunnable)
         nsdAdvertiser?.stop()
         dismissVirtualDesktopPresentation()
-        audioCapture?.stop()
-        audioCapture = null
-        videoEncoder?.stop()
-        videoEncoder = null
-        fmp4Muxer?.reset()
-        fmp4Muxer = null
-        try {
-            mediaProjection?.stop()
-        } catch (_: Exception) {
-        }
+        audioCapture?.stop(); audioCapture = null
+        videoEncoder?.stop(); videoEncoder = null
+        fmp4Muxer?.reset(); fmp4Muxer = null
+        try { mediaProjection?.stop() } catch (_: Exception) {}
         mediaProjection = null
-        webServer?.stop()
-        webServer = null
+        webServer?.stop(); webServer = null
         releaseLocks()
         DexEventBus.updateTelemetry {
             it.copy(
@@ -702,8 +639,7 @@ class DexForegroundService : Service() {
         if (wakeLock == null) {
             val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
             wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "DexPro::StreamWakeLock").apply {
-                setReferenceCounted(false)
-                acquire()
+                setReferenceCounted(false); acquire()
             }
         }
         if (wifiLock == null) {
@@ -715,22 +651,15 @@ class DexForegroundService : Service() {
                 WifiManager.WIFI_MODE_FULL_HIGH_PERF
             }
             wifiLock = wm.createWifiLock(mode, "DexPro::LowLatencyWifi").apply {
-                setReferenceCounted(false)
-                acquire()
+                setReferenceCounted(false); acquire()
             }
         }
     }
 
     private fun releaseLocks() {
-        try {
-            wakeLock?.let { if (it.isHeld) it.release() }
-        } catch (_: Exception) {
-        }
+        try { wakeLock?.let { if (it.isHeld) it.release() } } catch (_: Exception) {}
         wakeLock = null
-        try {
-            wifiLock?.let { if (it.isHeld) it.release() }
-        } catch (_: Exception) {
-        }
+        try { wifiLock?.let { if (it.isHeld) it.release() } } catch (_: Exception) {}
         wifiLock = null
     }
 
@@ -743,28 +672,19 @@ class DexForegroundService : Service() {
             description = getString(R.string.notification_channel_description)
             setShowBadge(false)
         }
-        (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager)
-            .createNotificationChannel(channel)
+        (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).createNotificationChannel(channel)
     }
 
     private fun buildNotification(text: String): Notification {
         val openIntent = PendingIntent.getActivity(
-            this,
-            0,
-            Intent(this, MainActivity::class.java),
+            this, 0, Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
         val stopIntent = PendingIntent.getService(
-            this,
-            1,
-            Intent(this, DexForegroundService::class.java).apply { action = ACTION_STOP_STREAM },
+            this, 1, Intent(this, DexForegroundService::class.java).apply { action = ACTION_STOP_STREAM },
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
-        val title = if (activeStreamMode == StreamMode.DESKTOP) {
-            "DexPro 1080p60 DeX Desktop Active"
-        } else {
-            "DexPro 1080p60 Mirror Active"
-        }
+        val title = if (activeStreamMode == StreamMode.DESKTOP) "DexPro 1080p60 DeX Desktop Active" else "DexPro 1080p60 Mirror Active"
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_sys_upload)
             .setContentTitle(title)
