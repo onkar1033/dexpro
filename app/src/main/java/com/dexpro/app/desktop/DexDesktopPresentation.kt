@@ -34,7 +34,7 @@ class DexDesktopPresentation(
         val mode = display.mode
         val view = DexDesktopView(
             context = context,
-            display = display,
+            targetDisplay = display,
             desktopW = mode.physicalWidth.coerceAtLeast(800),
             desktopH = mode.physicalHeight.coerceAtLeast(600),
             isOnPhoneMiracastMode = false,

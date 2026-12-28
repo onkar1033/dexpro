@@ -210,7 +210,7 @@ class DexDesktopView(
         })
         brand.addView(TextView(context).apply {
             text = if (isOnPhoneMiracastMode) "Desktop Mode  •  Ready for Projector / Smart View"
-            else "1080p60 Desktop  •  Display #${display.displayId}"
+            else "1080p60 Desktop  •  Display #${targetDisplay.displayId}"
             setTextColor(Color.parseColor("#7DD3FC"))
             textSize = 10.5f * (scaleUnit / 1.05f)
             gravity = Gravity.CENTER
@@ -1127,7 +1127,7 @@ class DexDesktopView(
                 appendLine("DEXPRO 2.0  •  DESKTOP WORKSPACE")
                 appendLine("─────────────────────────────────")
                 appendLine("Device   : ${Build.MODEL} (Android ${Build.VERSION.RELEASE})")
-                appendLine("Display  : ${desktopW}×${desktopH} @ ${display.refreshRate.toInt()} Hz")
+                appendLine("Display  : ${desktopW}×${desktopH} @ ${targetDisplay.refreshRate.toInt()} Hz")
                 appendLine("Memory   : ${ramUsed} / ${ramTotal} MB   Battery: ${pct}%")
                 if (t.connectedClients > 0 || t.actualFps > 0) {
                     appendLine("Stream   : ${t.actualFps} fps • ${"%.1f".format(t.actualBitrateMbps)} Mbps • ${t.rttMs} ms")
@@ -1361,9 +1361,9 @@ class DexDesktopView(
 
     private fun launchPhoneApp(app: DesktopAppInfo) {
         val shizukuStatus = ShizukuBridge.inspectStatus(context)
-        if (shizukuStatus.permissionGranted && display.displayId != Display.DEFAULT_DISPLAY) {
+        if (shizukuStatus.permissionGranted && targetDisplay.displayId != Display.DEFAULT_DISPLAY) {
             val comp = context.packageManager.getLaunchIntentForPackage(app.packageName)?.component?.flattenToShortString()
-            if (comp != null && ShizukuBridge.executeShell("am start --display ${display.displayId} -n $comp").isSuccess) {
+            if (comp != null && ShizukuBridge.executeShell("am start --display ${targetDisplay.displayId} -n $comp").isSuccess) {
                 return
             }
         }

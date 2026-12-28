@@ -64,7 +64,7 @@ jobs:
       - name: Upload DexPro APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: DexPro-v2.0.3-apk
+          name: DexPro-v2.0.4-apk
           path: app/build/outputs/apk/debug/app-debug.apk
 
       - name: Publish Direct APK Release
@@ -72,20 +72,19 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          cp app/build/outputs/apk/debug/app-debug.apk DexPro-v2.0.3.apk
+          cp app/build/outputs/apk/debug/app-debug.apk DexPro-v2.0.4.apk
           cat << 'NOTES' > release-notes.md
-          **DexPro v2.0.3** — Fixes the **0.0 Mbps / "waiting for 1080p60 keyframe..."** root cause in **DeX Desktop Mode**!
+          **DexPro v2.0.4** — Fixes `Display.getDisplayId() on a null object reference` crash!
 
-          - **Root-Cause Fix**: `DexDesktopPresentation` previously used a `Service` context (no valid `WindowToken`), so Android rejected attaching the DeX desktop window to the `VirtualDisplay` and `MediaCodec` encoded `0` frames on both WebCodecs (`4 ms`) and MSE fMP4 (`5 ms`). Now attaches via `MainActivity`'s valid `Activity` context with `FLAG_NOT_FOCUSABLE | FLAG_HARDWARE_ACCELERATED | FLAG_KEEP_SCREEN_ON`.
-          - **In-Place Update**: signed with the exact same cached keystore (`dexpro-signing-key-v3`) as `v2.0.2` — installs straight over `v2.0.2` with NO uninstall!
-          - **Live Diagnostics**: surfaces any `Presentation` error loudly in the browser and displays live `enc / frames / keys` counters while connecting.
+          - **Root-Cause Fix**: inside `DexDesktopView`, the `display` parameter was shadowed by `TextView.getDisplay()` (which is `null` before window attachment) inside `TextView(context).apply { ... }`. Renamed to `targetDisplay` across `DexDesktopView`, `DexDesktopPresentation`, and `DexDesktopActivity` — fixes BOTH streamed 1080p60 DeX Desktop AND fullscreen Miracast/Projector DeX Desktop!
+          - **In-Place Update**: signed with the exact same cached keystore (`dexpro-signing-key-v3`) as `v2.0.2` and `v2.0.3` — installs straight on top with NO uninstall!
           NOTES
-          if gh release view v2.0.3 >/dev/null 2>&1; then
-            gh release upload v2.0.3 DexPro-v2.0.3.apk --clobber
-            gh release edit v2.0.3 --notes-file release-notes.md --latest
+          if gh release view v2.0.4 >/dev/null 2>&1; then
+            gh release upload v2.0.4 DexPro-v2.0.4.apk --clobber
+            gh release edit v2.0.4 --notes-file release-notes.md --latest
           else
-            gh release create v2.0.3 DexPro-v2.0.3.apk \
-              --title "DexPro v2.0.3 — Fixed DeX Desktop 0-Frame Output" \
+            gh release create v2.0.4 DexPro-v2.0.4.apk \
+              --title "DexPro v2.0.4 — Display.getDisplayId() Crash Fix" \
               --notes-file release-notes.md \
               --latest
           fi

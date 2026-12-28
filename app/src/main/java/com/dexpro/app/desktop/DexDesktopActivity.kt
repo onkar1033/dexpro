@@ -49,7 +49,7 @@ class DexDesktopActivity : ComponentActivity() {
 
         val view = DexDesktopView(
             context = this,
-            display = displayObj,
+            targetDisplay = displayObj,
             desktopW = maxOf(metrics.widthPixels, metrics.heightPixels),
             desktopH = minOf(metrics.widthPixels, metrics.heightPixels),
             isOnPhoneMiracastMode = true,
