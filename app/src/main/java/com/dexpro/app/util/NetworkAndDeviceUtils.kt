@@ -13,28 +13,74 @@ import java.net.NetworkInterface
 
 object NetworkAndDeviceUtils {
 
+    data class InterfaceCandidate(
+        val name: String,
+        val ipv4: String
+    )
+
+    /**
+     * Pure-Kotlin selector that ranks real reachable LAN / USB-tether / Hotspot IPv4 addresses
+     * first and excludes cellular/CLAT (`192.0.0.x`, `rmnet*`, `v4-rmnet*`, `ccmni*`, `pdp*`, `tun*`).
+     * Supports Samsung One UI interface names (`ncm*`, `swlan*`, `rndis*`, `usb*`, `eth*`, `wlan*`, `ap*`).
+     */
+    fun rankLocalIpv4Candidates(candidates: List<InterfaceCandidate>): List<String> {
+        fun priority(nameRaw: String, ip: String): Int {
+            val n = nameRaw.lowercase()
+            // Never pick cellular / 464XLAT CLAT / dummy / VPN interfaces
+            if (ip.startsWith("192.0.0.") || ip.startsWith("127.") || ip.startsWith("169.254.")) return -1
+            if (n.contains("rmnet") || n.startsWith("ccmni") || n.startsWith("pdp") ||
+                n.startsWith("seth") || n.startsWith("dummy") || n.startsWith("tun") ||
+                n.startsWith("ppp") || n.startsWith("clat") || n.startsWith("v4-")
+            ) return -1
+
+            return when {
+                // Wired USB tethering / Ethernet (Samsung One UI uses ncm0 / rndis0 / usb0)
+                n.startsWith("ncm") || n.startsWith("rndis") || n.startsWith("usb") || n.startsWith("eth") -> 100
+                // Mobile Hotspot (Samsung One UI uses swlan0)
+                n.startsWith("swlan") || n.startsWith("ap") || n.startsWith("softap") -> 90
+                // Wi-Fi LAN
+                n.startsWith("wlan") || n.startsWith("wi-fi") -> 80
+                // Private RFC1918 fallback on unknown local interface
+                isPrivateLanIpv4(ip) -> 40
+                else -> -1
+            }
+        }
+
+        return candidates
+            .mapNotNull { c ->
+                val p = priority(c.name, c.ipv4)
+                if (p < 0) null else (p to c.ipv4)
+            }
+            .sortedByDescending { it.first }
+            .map { it.second }
+            .distinct()
+    }
+
+    private fun isPrivateLanIpv4(ip: String): Boolean {
+        val parts = ip.split(".").mapNotNull { it.toIntOrNull() }
+        if (parts.size != 4) return false
+        return parts[0] == 192 && parts[1] == 168 ||
+            parts[0] == 10 ||
+            parts[0] == 172 && parts[1] in 16..31
+    }
+
     fun getLocalIpv4Addresses(): List<String> {
-        val results = mutableListOf<String>()
+        val candidates = mutableListOf<InterfaceCandidate>()
         try {
             val interfaces = NetworkInterface.getNetworkInterfaces() ?: return emptyList()
             for (iface in interfaces) {
                 if (!iface.isUp || iface.isLoopback) continue
-                val name = iface.name.lowercase()
+                val name = iface.name ?: continue
                 for (addr in iface.inetAddresses) {
                     if (addr is Inet4Address && !addr.isLoopbackAddress) {
                         val ip = addr.hostAddress ?: continue
-                        // Prioritize Wi-Fi / Ethernet / USB tether over cellular
-                        if (name.startsWith("wlan") || name.startsWith("eth") || name.startsWith("rndis") || name.startsWith("ap")) {
-                            results.add(0, ip)
-                        } else {
-                            results.add(ip)
-                        }
+                        candidates.add(InterfaceCandidate(name, ip))
                     }
                 }
             }
         } catch (_: Exception) {
         }
-        return results.distinct()
+        return rankLocalIpv4Candidates(candidates)
     }
 
     fun getPrimaryUrl(port: Int): String {

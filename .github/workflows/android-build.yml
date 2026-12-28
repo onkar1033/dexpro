@@ -45,10 +45,10 @@ jobs:
       - name: Build Debug APK
         run: gradle assembleDebug --stacktrace
 
-      - name: Upload DexPro v2.0.0 APK Artifact
+      - name: Upload DexPro APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: DexPro-v2.0.0-apk
+          name: DexPro-v2.0.1-apk
           path: app/build/outputs/apk/debug/app-debug.apk
 
       - name: Publish Direct APK Release
@@ -56,23 +56,20 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          cp app/build/outputs/apk/debug/app-debug.apk DexPro-v2.0.0.apk
+          cp app/build/outputs/apk/debug/app-debug.apk DexPro-v2.0.1.apk
           cat << 'NOTES' > release-notes.md
-          **DexPro 2.0** — Flagship zero-lag Samsung DeX–style desktop built for **Projectors / Miracast / Smart View**, **Laptops**, **TVs**, and **HDMI monitors** — **NO PC required to install!**
+          **DexPro v2.0.1** — Fixes `192.0.0.2` / cellular IP bug on Jio & Airtel 5G!
 
-          - **Installs cleanly without a PC**: removed `BIND_ACCESSIBILITY_SERVICE` & `QUERY_ALL_PACKAGES` (no more Google Play Protect hard block in India!), fresh package ID `com.dexpro.desktop` (no conflict with old installs!), and persistent CI signing keystore for seamless future updates!
-          - **Full-Screen Zero-Lag DeX Desktop (`120 Hz`)**: turns your phone into a flagship landscape desktop — cast via **Smart View / Miracast** straight to any projector or TV with zero encoding lag!
-          - **One UI 7 Glassmorphic Dock + 4 Wallpapers** (Midnight Aurora, One UI Dusk, Emerald Nebula, Matte Graphite)
-          - **Floating, Draggable, Resizable, Edge-Snapping Windows**: drag to left/right edge for half-screen snap, top edge for fullscreen maximize!
-          - **7 Built-in Desktop Apps**: DeX Browser (desktop UA + YouTube/Google/Gmail/GitHub), My Files, auto-saved Notes Studio, Calculator, Presentation Clock & Timer, live System Monitor, and DeX Settings
-          - **Still includes Universal 1080p60 Browser Streaming** (MSE fMP4 + WebCodecs + QR code + `/tv` + `/live.mp4`)
+          - **Fixed IP Detection (`NetworkAndDeviceUtils.kt`)**: filters out `192.0.0.2` (`v4-rmnet` 464XLAT cellular CLAT) and `rmnet`/`ccmni` interfaces, and prioritizes Samsung One UI wired USB tethering (`ncm0`, `rndis0`, `usb0`, `eth0`), Mobile Hotspot (`swlan0`), and Wi-Fi (`wlan0`)!
+          - **Same persistent signing key as v2.0.0** — updates straight over `v2.0.0` with no uninstall needed!
+          - Includes all v2.0.0 features: Play Protect–clean install (no PC required), 120 Hz Miracast/Projector DeX Desktop, edge-snapping windows, 7 built-in desktop apps, and universal 1080p60 browser streaming.
           NOTES
-          if gh release view v2.0.0 >/dev/null 2>&1; then
-            gh release upload v2.0.0 DexPro-v2.0.0.apk --clobber
-            gh release edit v2.0.0 --notes-file release-notes.md --latest
+          if gh release view v2.0.1 >/dev/null 2>&1; then
+            gh release upload v2.0.1 DexPro-v2.0.1.apk --clobber
+            gh release edit v2.0.1 --notes-file release-notes.md --latest
           else
-            gh release create v2.0.0 DexPro-v2.0.0.apk \
-              --title "DexPro v2.0.0 — Flagship Zero-Lag DeX Desktop" \
+            gh release create v2.0.1 DexPro-v2.0.1.apk \
+              --title "DexPro v2.0.1 — Fixed 5G / USB Tethering IP Detection" \
               --notes-file release-notes.md \
               --latest
           fi
