@@ -24,13 +24,15 @@ import java.util.concurrent.atomic.AtomicLong
  * browsers start decoding instantaneously on the very next keyframe.
  */
 class VideoStreamEncoder(
-    private val projection: MediaProjection,
+    private val projection: MediaProjection?,
+    private val displayManager: DisplayManager?,
     private val config: StreamConfig,
     private val displayDensityDpi: Int,
     private val streamWidth: Int,
     private val streamHeight: Int,
     private val onEncodedPacket: (packet: ByteArray, isKeyframe: Boolean, isConfig: Boolean) -> Unit,
     private val onRawAnnexB: (bytes: ByteArray, ptsUs: Long, isKeyframe: Boolean, isConfig: Boolean, isHevc: Boolean) -> Unit = { _, _, _, _, _ -> },
+    private val onVirtualDisplayReady: (android.view.Display) -> Unit = {},
     private val onCodecReady: (encoderName: String, width: Int, height: Int, codec: VideoCodec) -> Unit,
     private val onStatsSample: (fps: Int, bitrateMbps: Float, keyframes: Long, frames: Long) -> Unit,
     private val onError: (String) -> Unit
@@ -134,16 +136,34 @@ class VideoStreamEncoder(
             mediaCodec.start()
             codec = mediaCodec
 
-            virtualDisplay = projection.createVirtualDisplay(
-                "DexPro-1080p60",
-                streamWidth,
-                streamHeight,
-                displayDensityDpi,
-                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-                inputSurface,
-                null,
-                encoderHandler
-            )
+            val vd = if (projection != null) {
+                projection.createVirtualDisplay(
+                    "DexPro-Mirror-1080p60",
+                    streamWidth,
+                    streamHeight,
+                    displayDensityDpi,
+                    DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+                    inputSurface,
+                    null,
+                    encoderHandler
+                )
+            } else {
+                val dm = displayManager
+                    ?: throw IllegalStateException("DisplayManager required for DeX Desktop Mode")
+                dm.createVirtualDisplay(
+                    "DexPro-Desktop-1080p60",
+                    streamWidth,
+                    streamHeight,
+                    displayDensityDpi,
+                    inputSurface,
+                    DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY or
+                        DisplayManager.VIRTUAL_DISPLAY_FLAG_PRESENTATION,
+                    null,
+                    encoderHandler
+                )
+            }
+            virtualDisplay = vd
+            vd?.display?.let { onVirtualDisplayReady(it) }
 
             activeCodecType = targetCodec
             onCodecReady(mediaCodec.name, streamWidth, streamHeight, targetCodec)

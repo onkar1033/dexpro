@@ -73,6 +73,7 @@ import androidx.compose.ui.unit.sp
 import com.dexpro.app.model.QualityPreset
 import com.dexpro.app.model.ShizukuStatus
 import com.dexpro.app.model.StreamConfig
+import com.dexpro.app.model.StreamMode
 import com.dexpro.app.model.StreamState
 import com.dexpro.app.model.StreamTelemetry
 import com.dexpro.app.ui.theme.DexColors
@@ -85,6 +86,7 @@ fun HomeScreen(
     telemetry: StreamTelemetry,
     accessibilityActive: Boolean,
     shizukuStatus: ShizukuStatus,
+    onSelectStreamMode: (StreamMode) -> Unit,
     onStartStream: () -> Unit,
     onStopStream: () -> Unit,
     onLaunchExternalDesktop: () -> Unit,
@@ -224,6 +226,37 @@ fun HomeScreen(
                     Text(err, color = DexColors.Rose, fontSize = 12.sp)
                 }
 
+                // Mode selector: Independent DeX Desktop (default!) vs Phone Screen Mirror
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    StreamMode.entries.forEach { mode ->
+                        val selected = config.streamMode == mode
+                        FilterChip(
+                            selected = selected,
+                            onClick = { onSelectStreamMode(mode) },
+                            modifier = Modifier.weight(1f),
+                            label = {
+                                Text(
+                                    if (mode == StreamMode.DESKTOP) "DeX Desktop" else "Mirror Phone",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = DexColors.Cyan.copy(alpha = 0.22f),
+                                selectedLabelColor = DexColors.Cyan
+                            )
+                        )
+                    }
+                }
+                Text(
+                    config.streamMode.subtitle,
+                    fontSize = 11.sp,
+                    color = DexColors.TextSecondary
+                )
+
                 // Primary CTA
                 Button(
                     onClick = { if (isLive) onStopStream() else onStartStream() },
@@ -239,7 +272,12 @@ fun HomeScreen(
                     Icon(if (isLive) Icons.Rounded.Stop else Icons.Rounded.PlayArrow, null)
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        if (isLive) "Stop 1080p60 Stream" else "Start 1080p60 Stream",
+                        when {
+                            isLive && telemetry.streamMode == StreamMode.DESKTOP -> "Stop DeX Desktop"
+                            isLive -> "Stop Mirror Stream"
+                            config.streamMode == StreamMode.DESKTOP -> "Start 1080p60 DeX Desktop"
+                            else -> "Start Mirror Stream"
+                        },
                         fontWeight = FontWeight.Bold,
                         fontSize = 15.sp
                     )

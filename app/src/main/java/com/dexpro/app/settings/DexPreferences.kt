@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import com.dexpro.app.model.BitrateMode
 import com.dexpro.app.model.QualityPreset
 import com.dexpro.app.model.StreamConfig
+import com.dexpro.app.model.StreamMode
 import com.dexpro.app.model.VideoCodec
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -20,6 +21,9 @@ class DexPreferences(context: Context) {
     val config: StateFlow<StreamConfig> = _config.asStateFlow()
 
     private fun load(): StreamConfig {
+        val streamMode = StreamMode.entries.firstOrNull {
+            it.name == prefs.getString("stream_mode", StreamMode.DESKTOP.name)
+        } ?: StreamMode.DESKTOP
         val preset = QualityPreset.fromName(
             prefs.getString("preset", QualityPreset.WIFI_CRISP.name) ?: QualityPreset.WIFI_CRISP.name
         )
@@ -36,6 +40,7 @@ class DexPreferences(context: Context) {
             generatePin().also { prefs.edit().putString("session_pin", it).apply() }
         }
         return StreamConfig(
+            streamMode = streamMode,
             preset = preset,
             codec = codec,
             lockResolution1080p = prefs.getBoolean("lock_1080p", true),
@@ -52,7 +57,7 @@ class DexPreferences(context: Context) {
             requirePin = prefs.getBoolean("require_pin", false),
             sessionPin = pin,
             autoLaunchExternalDisplay = prefs.getBoolean("auto_external_display", true),
-            externalDisplayDpi = prefs.getInt("external_dpi", 240).coerceIn(140, 420),
+            externalDisplayDpi = prefs.getInt("external_dpi", 220).coerceIn(140, 420),
             keepScreenAwake = prefs.getBoolean("keep_awake", true),
             landscapeDesktopLock = prefs.getBoolean("landscape_lock", true),
             shizukuBoostEnabled = prefs.getBoolean("shizuku_boost", false)
@@ -94,8 +99,15 @@ class DexPreferences(context: Context) {
         prefs.edit().putString("pinned_apps", packages.distinct().joinToString(",")).apply()
     }
 
+    fun getDesktopNotes(): String = prefs.getString("desktop_notes", "") ?: ""
+
+    fun setDesktopNotes(text: String) {
+        prefs.edit().putString("desktop_notes", text).apply()
+    }
+
     private fun save(c: StreamConfig) {
         prefs.edit()
+            .putString("stream_mode", c.streamMode.name)
             .putString("preset", c.preset.name)
             .putString("codec", c.codec.name)
             .putBoolean("lock_1080p", c.lockResolution1080p)

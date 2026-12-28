@@ -52,21 +52,21 @@ jobs:
         run: |
           cp app/build/outputs/apk/debug/app-debug.apk DexPro-debug.apk
           cat << 'NOTES' > release-notes.md
-          Works on ANY laptop, PC, Mac, Smart TV, or projector with zero flags or setup!
+          **TRUE independent 1080p60 Samsung DeX Desktop Mode** — NOT just phone screen mirroring!
 
-          - **Universal HTTP Casting (MSE fMP4)**: open `http://<phone-ip>:8080` on Chrome, Edge, Firefox, Safari, iPad, Smart TV, or Projector — NO adb, NO chrome://flags needed!
-          - **Smart TV / Projector Mode (`/tv`)**: zero-clutter fullscreen mode with remote OK support
-          - **VLC / Media Player Stream (`/live.mp4`)**: paste directly into VLC, mpv, or projector URL player
-          - **USB-C Turbo WebCodecs (<15 ms)**: auto-enabled on `http://127.0.0.1:8080`
-          - **Built-in Scannable QR Code** + **One-tap Smart View / Miracast Cast button**
-          - **mDNS LAN discovery** + **auto Wi-Fi / Hotspot IP refresh**
+          - **Independent 1920x1080 Landscape Desktop (`DeX Desktop` mode, default!)**: creates a dedicated virtual desktop display while your phone stays completely separate and free — **zero MediaProjection popup!**
+          - **Floating Draggable Windows**: Desktop Browser (desktop UA + YouTube/Google/GitHub/Gmail bookmarks), Files Explorer (`Downloads/DexPro`), persistent Notes, and Live System Monitor
+          - **Real Mouse Cursor + Right-Click Context Menu**: move cursor, drag windows, scroll, and type into browser/notes with **ZERO AccessibilityService required!**
+          - **Works on EVERY device**: laptops, PCs, Macs, Smart TVs (`/tv`), projectors, VLC (`/live.mp4`), and HDMI/USB-C external monitors
+          - **Mirror Phone toggle**: switch to raw phone screen mirroring + internal audio anytime
+          - **Scannable QR Code** + **One-tap Smart View / Miracast Cast button**
           NOTES
-          if gh release view v1.1.0 >/dev/null 2>&1; then
-            gh release upload v1.1.0 DexPro-debug.apk --clobber
-            gh release edit v1.1.0 --notes-file release-notes.md --latest
+          if gh release view v1.2.0 >/dev/null 2>&1; then
+            gh release upload v1.2.0 DexPro-debug.apk --clobber
+            gh release edit v1.2.0 --notes-file release-notes.md --latest
           else
-            gh release create v1.1.0 DexPro-debug.apk \
-              --title "DexPro v1.1.0 — Universal 1080p60 Casting & Desktop Mode" \
+            gh release create v1.2.0 DexPro-debug.apk \
+              --title "DexPro v1.2.0 — Real 1080p60 DeX Desktop Mode" \
               --notes-file release-notes.md \
               --latest
           fi

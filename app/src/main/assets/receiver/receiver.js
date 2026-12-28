@@ -394,6 +394,7 @@
             statRtt.textContent = `${Math.round(lastRtt)} ms`;
           } else if (msg.type === 'hello') {
             if (msg.preset) presetSelect.value = msg.preset;
+            if (msg.streamMode) window._dexStreamMode = msg.streamMode;
             if (msg.width && msg.height) statRes.textContent = `${msg.width}×${msg.height}`;
             if (msg.codec) statCodec.textContent = msg.codec;
             if (typeof msg.droppedFrames === 'number') lastServerDrops = msg.droppedFrames;
@@ -406,6 +407,7 @@
             if (navigator.clipboard && msg.text) navigator.clipboard.writeText(msg.text).catch(() => {});
             showToast('Clipboard synced from phone');
           } else if (msg.type === 'telemetry') {
+            if (msg.streamMode) window._dexStreamMode = msg.streamMode;
             if (typeof msg.droppedFrames === 'number') lastServerDrops = msg.droppedFrames;
           }
         } catch (_) {}
@@ -469,13 +471,33 @@
     };
   }
 
+  let lastMoveSent = 0;
+
+  function isDesktopMode() {
+    return (window._dexStreamMode || 'DESKTOP') === 'DESKTOP';
+  }
+
   function bindInputHandlers(el) {
     el.addEventListener('contextmenu', (e) => e.preventDefault());
+    el.addEventListener('pointermove', (e) => {
+      if (!isDesktopMode()) return;
+      const now = performance.now();
+      if (now - lastMoveSent < 22) return; // ~45 Hz smooth cursor
+      lastMoveSent = now;
+      const pt = getNormalizedPointer(e);
+      if (pt) sendControl({ type: 'move', x: pt.x, y: pt.y });
+    });
     el.addEventListener('pointerdown', (e) => {
       el.focus();
+      const pt = getNormalizedPointer(e);
+      if (isDesktopMode()) {
+        if (!pt) return;
+        pointerDown = true;
+        sendControl({ type: 'mousedown', x: pt.x, y: pt.y, button: e.button });
+        return;
+      }
       if (e.button === 2) { sendControl({ type: 'action', action: 'back' }); return; }
       if (e.button === 1) { e.preventDefault(); sendControl({ type: 'action', action: 'home' }); return; }
-      const pt = getNormalizedPointer(e);
       if (!pt) return;
       pointerDown = true;
       downPos = pt;
@@ -486,6 +508,10 @@
       pointerDown = false;
       const pt = getNormalizedPointer(e);
       if (!pt) return;
+      if (isDesktopMode()) {
+        sendControl({ type: 'mouseup', x: pt.x, y: pt.y });
+        return;
+      }
       const dist = Math.hypot(pt.x - downPos.x, pt.y - downPos.y);
       const dur = Math.max(20, Math.min(900, Math.round(performance.now() - downTime)));
       if (dist < 0.015) sendControl({ type: 'tap', x: pt.x, y: pt.y, durationMs: dur > 380 ? dur : 45 });
@@ -498,6 +524,10 @@
       lastWheelSent = now;
       const pt = getNormalizedPointer(e) || { x: 0.5, y: 0.5 };
       const dy = e.deltaY > 0 ? -0.18 : 0.18;
+      if (isDesktopMode()) {
+        sendControl({ type: 'scroll', x: pt.x, y: pt.y, dy });
+        return;
+      }
       const startY = Math.max(0.15, Math.min(0.85, pt.y));
       sendControl({ type: 'swipe', x1: pt.x, y1: startY, x2: pt.x, y2: Math.max(0.05, Math.min(0.95, startY + dy)), durationMs: 140 });
     }, { passive: false });

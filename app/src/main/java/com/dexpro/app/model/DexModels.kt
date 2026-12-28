@@ -1,5 +1,16 @@
 package com.dexpro.app.model
 
+enum class StreamMode(val label: String, val subtitle: String) {
+    DESKTOP(
+        label = "DeX Desktop",
+        subtitle = "Independent 1080p landscape workspace • Phone stays free"
+    ),
+    MIRROR(
+        label = "Mirror Screen",
+        subtitle = "Mirrors your phone screen directly + internal audio"
+    )
+}
+
 enum class VideoCodec(val mimeType: String, val label: String, val shortLabel: String) {
     H264("video/avc", "H.264 (AVC) — Universal", "H.264"),
     HEVC("video/hevc", "H.265 (HEVC) — High Efficiency", "HEVC")
@@ -72,6 +83,7 @@ enum class BitrateMode(val label: String) {
 }
 
 data class StreamConfig(
+    val streamMode: StreamMode = StreamMode.DESKTOP,
     val preset: QualityPreset = QualityPreset.WIFI_CRISP,
     val codec: VideoCodec = VideoCodec.H264,
     val lockResolution1080p: Boolean = true,
@@ -104,6 +116,8 @@ enum class StreamState {
 
 data class StreamTelemetry(
     val state: StreamState = StreamState.IDLE,
+    val streamMode: StreamMode = StreamMode.DESKTOP,
+    val virtualDisplayId: Int = -1,
     val errorMessage: String? = null,
     val width: Int = 1920,
     val height: Int = 1080,

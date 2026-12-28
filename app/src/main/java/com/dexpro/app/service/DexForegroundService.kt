@@ -28,9 +28,10 @@ import androidx.core.app.NotificationCompat
 import com.dexpro.app.DexProApp
 import com.dexpro.app.MainActivity
 import com.dexpro.app.R
-import com.dexpro.app.desktop.ExternalDesktopPresentation
+import com.dexpro.app.desktop.DexDesktopPresentation
 import com.dexpro.app.input.DexAccessibilityService
 import com.dexpro.app.model.QualityPreset
+import com.dexpro.app.model.StreamMode
 import com.dexpro.app.model.StreamState
 import com.dexpro.app.server.DexWebServer
 import com.dexpro.app.stream.AdaptiveBitrateController
@@ -47,14 +48,11 @@ import org.json.JSONObject
 import java.util.concurrent.atomic.AtomicLong
 
 /**
- * Keep-alive foreground service powering reliable universal casting:
- * - Zero-drop 1080p60 hardware MediaCodec streaming
- * - Dual transport: WebCodecs (<15ms USB/HTTPS) + Universal fMP4 MSE (plain HTTP Wi-Fi / TV / Projector) + /live.mp4
- * - Internal 48kHz stereo audio capture
- * - mDNS LAN advertisement (`DexPro`)
- * - Automatic Wi-Fi / Hotspot IP refresh via ConnectivityManager.NetworkCallback
- * - Partial WakeLock + WifiLock (WIFI_MODE_FULL_LOW_LATENCY)
- * - Automatic External USB-C/HDMI Desktop Mode via DisplayListener
+ * Keep-alive foreground service powering BOTH:
+ * - Independent 1080p60 DeX Desktop Mode (private VirtualDisplay + DexDesktopPresentation — NO phone mirroring!)
+ * - Mirror Phone Screen Mode (MediaProjection + internal audio)
+ * - Physical HDMI / USB-C External Monitor Desktop Mode
+ * - Universal HTTP/MSE fMP4 + WebCodecs + /tv + /live.mp4 server
  */
 class DexForegroundService : Service() {
 
@@ -63,7 +61,8 @@ class DexForegroundService : Service() {
     private var videoEncoder: VideoStreamEncoder? = null
     private var audioCapture: AudioStreamCapture? = null
     private var webServer: DexWebServer? = null
-    private var externalPresentation: ExternalDesktopPresentation? = null
+    private var virtualDesktopPresentation: DexDesktopPresentation? = null
+    private var externalPresentation: DexDesktopPresentation? = null
     private var fmp4Muxer: Fmp4Muxer? = null
     private var nsdAdvertiser: NsdAdvertiser? = null
 
@@ -76,6 +75,7 @@ class DexForegroundService : Service() {
     private val droppedFrames = AtomicLong(0)
     private val droppedInWindow = AtomicLong(0)
     private var startTimestampMs = 0L
+    private var activeStreamMode: StreamMode = StreamMode.DESKTOP
 
     private val displayListener = object : DisplayManager.DisplayListener {
         override fun onDisplayAdded(displayId: Int) = refreshExternalDisplay()
@@ -119,7 +119,7 @@ class DexForegroundService : Service() {
                     put("type", "telemetry")
                     put("droppedFrames", droppedFrames.get())
                     put("bitrateMbps", abrController.getCurrentBitrateMbps())
-                    put("resolutionLocked", cfg.lockResolution1080p)
+                    put("streamMode", activeStreamMode.name)
                 })
 
                 updateNotification(url, t.width, t.height, t.actualFps, t.connectedClients)
@@ -153,6 +153,10 @@ class DexForegroundService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
+            ACTION_START_DESKTOP_STREAM -> {
+                startForegroundSafe(hasProjection = false)
+                beginStreaming(mode = StreamMode.DESKTOP, resultCode = Activity.RESULT_CANCELED, resultData = null)
+            }
             ACTION_START_STREAM -> {
                 val resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, Activity.RESULT_CANCELED)
                 val resultData: Intent? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -163,7 +167,7 @@ class DexForegroundService : Service() {
                 }
                 startForegroundSafe(hasProjection = true)
                 if (resultCode == Activity.RESULT_OK && resultData != null) {
-                    beginStreaming(resultCode, resultData)
+                    beginStreaming(mode = StreamMode.MIRROR, resultCode = resultCode, resultData = resultData)
                 } else {
                     DexEventBus.updateTelemetry {
                         it.copy(state = StreamState.ERROR, errorMessage = "Screen capture permission was denied.")
@@ -211,7 +215,7 @@ class DexForegroundService : Service() {
     }
 
     private fun startForegroundSafe(hasProjection: Boolean) {
-        val notification = buildNotification("Starting DexPro 1080p60 server…")
+        val notification = buildNotification("Starting DexPro 1080p60…")
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             val type = if (hasProjection) {
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION or ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
@@ -231,8 +235,9 @@ class DexForegroundService : Service() {
         }
     }
 
-    private fun beginStreaming(resultCode: Int, resultData: Intent) {
+    private fun beginStreaming(mode: StreamMode, resultCode: Int, resultData: Intent?) {
         stopStreaming()
+        activeStreamMode = mode
         val prefs = (application as DexProApp).preferences
         val cfg = prefs.config.value
 
@@ -243,13 +248,19 @@ class DexForegroundService : Service() {
         abrController.configure(cfg.targetBitrateMbps, cfg.minBitrateMbps, cfg.adaptiveBitrate)
 
         val dm = resources.displayMetrics
-        val (streamW, streamH) = CoordinateMapper.computeAlignedStreamSize(
-            sourceWidth = dm.widthPixels,
-            sourceHeight = dm.heightPixels,
-            maxWidth = cfg.targetWidth,
-            maxHeight = cfg.targetHeight,
-            lockExactLandscape1080p = cfg.lockResolution1080p
-        )
+        // DeX Desktop Mode is ALWAYS crisp 1920×1080 (or target preset) landscape!
+        val (streamW, streamH) = if (mode == StreamMode.DESKTOP) {
+            if (cfg.lockResolution1080p || cfg.targetWidth >= 1920) 1920 to 1080 else 1280 to 720
+        } else {
+            CoordinateMapper.computeAlignedStreamSize(
+                sourceWidth = dm.widthPixels,
+                sourceHeight = dm.heightPixels,
+                maxWidth = cfg.targetWidth,
+                maxHeight = cfg.targetHeight,
+                lockExactLandscape1080p = cfg.lockResolution1080p
+            )
+        }
+
         val muxer = Fmp4Muxer(width = streamW, height = streamH, targetFps = cfg.targetFps)
         fmp4Muxer = muxer
 
@@ -259,15 +270,19 @@ class DexForegroundService : Service() {
         DexEventBus.updateTelemetry {
             it.copy(
                 state = StreamState.STARTING,
+                streamMode = mode,
+                virtualDisplayId = -1,
                 errorMessage = null,
                 localIps = ips,
                 serverUrl = url,
                 usbUrl = "http://127.0.0.1:${cfg.serverPort}",
+                width = streamW,
+                height = streamH,
                 targetFps = cfg.targetFps,
                 targetBitrateMbps = cfg.targetBitrateMbps,
                 codecLabel = cfg.codec.shortLabel,
                 resolutionLocked = cfg.lockResolution1080p,
-                transportLabel = "Ready (Wi-Fi / TV / USB)"
+                transportLabel = if (mode == StreamMode.DESKTOP) "DeX Desktop Ready" else "Mirror Ready"
             )
         }
 
@@ -278,7 +293,7 @@ class DexForegroundService : Service() {
                 DexEventBus.updateTelemetry {
                     it.copy(
                         connectedClients = count,
-                        transportLabel = if (count > 0) "Live ($count connected)" else "Waiting for device"
+                        transportLabel = if (count > 0) "${mode.label} Live ($count)" else "Waiting for device"
                     )
                 }
             },
@@ -310,6 +325,8 @@ class DexForegroundService : Service() {
                 JSONObject().apply {
                     put("app", "DexPro")
                     put("model", Build.MODEL)
+                    put("streamMode", activeStreamMode.name)
+                    put("virtualDisplayId", t.virtualDisplayId)
                     put("width", t.width)
                     put("height", t.height)
                     put("fps", t.actualFps)
@@ -333,53 +350,55 @@ class DexForegroundService : Service() {
             return
         }
         webServer = server
+        server.updateStreamSize(streamW, streamH)
         nsdAdvertiser?.start(cfg.serverPort)
 
-        val projectionMgr = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-        val projection = try {
-            projectionMgr.getMediaProjection(resultCode, resultData)
-        } catch (e: Exception) {
-            Log.e(TAG, "getMediaProjection failed", e)
-            null
-        }
-        if (projection == null) {
-            DexEventBus.updateTelemetry {
-                it.copy(state = StreamState.ERROR, errorMessage = "Unable to obtain MediaProjection token.")
+        var projection: MediaProjection? = null
+        if (mode == StreamMode.MIRROR) {
+            val projectionMgr = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+            projection = try {
+                if (resultData != null) projectionMgr.getMediaProjection(resultCode, resultData) else null
+            } catch (e: Exception) {
+                Log.e(TAG, "getMediaProjection failed", e)
+                null
             }
-            server.stop()
-            webServer = null
-            releaseLocks()
-            return
+            if (projection == null) {
+                DexEventBus.updateTelemetry {
+                    it.copy(state = StreamState.ERROR, errorMessage = "Unable to obtain MediaProjection token.")
+                }
+                server.stop()
+                webServer = null
+                releaseLocks()
+                return
+            }
+            projection.registerCallback(object : MediaProjection.Callback() {
+                override fun onStop() {
+                    DexEventBus.log("Projection", "System stopped MediaProjection session")
+                    mainHandler.post {
+                        stopStreaming()
+                        stopSelf()
+                    }
+                }
+            }, mainHandler)
+            mediaProjection = projection
         }
 
-        projection.registerCallback(object : MediaProjection.Callback() {
-            override fun onStop() {
-                DexEventBus.log("Projection", "System stopped MediaProjection session")
-                mainHandler.post {
-                    stopStreaming()
-                    stopSelf()
-                }
-            }
-        }, mainHandler)
-        mediaProjection = projection
-        server.updateStreamSize(streamW, streamH)
+        val density = if (mode == StreamMode.DESKTOP) cfg.externalDisplayDpi.coerceIn(140, 320) else dm.densityDpi
 
         val encoder = VideoStreamEncoder(
             projection = projection,
+            displayManager = displayManager,
             config = cfg,
-            displayDensityDpi = dm.densityDpi,
+            displayDensityDpi = density,
             streamWidth = streamW,
             streamHeight = streamH,
             onEncodedPacket = { packet, isKey, isCfg ->
                 server.broadcastVideo(packet, isKey, isCfg)
             },
             onRawAnnexB = { bytes, ptsUs, isKey, isCfg, isHevc ->
-                // Universal fMP4 muxing runs for H.264 so plain HTTP laptops/TVs/projectors work with zero flags
                 if (!isHevc) {
                     if (isCfg) {
-                        muxer.onCodecConfig(bytes)?.let { initSeg ->
-                            server.broadcastFmp4Init(initSeg)
-                        }
+                        muxer.onCodecConfig(bytes)?.let { initSeg -> server.broadcastFmp4Init(initSeg) }
                     } else {
                         val prevInit = muxer.getInitSegment()
                         muxer.muxVideoSample(bytes, ptsUs, isKey)?.let { seg ->
@@ -392,9 +411,15 @@ class DexForegroundService : Service() {
                     }
                 }
             },
+            onVirtualDisplayReady = { display ->
+                if (mode == StreamMode.DESKTOP) {
+                    DexEventBus.updateTelemetry { it.copy(virtualDisplayId = display.displayId) }
+                    mainHandler.post { showVirtualDesktopPresentation(display) }
+                }
+            },
             onCodecReady = { name, w, h, activeCodec ->
                 muxer.configureSize(w, h, cfg.targetFps)
-                DexEventBus.log("Encoder", "Locked ${w}×${h} @ ${cfg.targetFps}fps via $name (${activeCodec.shortLabel})")
+                DexEventBus.log("Encoder", "${mode.label} locked ${w}×${h} @ ${cfg.targetFps}fps via $name (${activeCodec.shortLabel})")
                 DexEventBus.updateTelemetry {
                     it.copy(
                         state = StreamState.STREAMING,
@@ -425,7 +450,8 @@ class DexForegroundService : Service() {
         videoEncoder = encoder
         encoder.start()
 
-        if (cfg.captureAudio) {
+        // Internal audio capture requires MediaProjection (Mirror mode)
+        if (mode == StreamMode.MIRROR && projection != null && cfg.captureAudio) {
             val audio = AudioStreamCapture(
                 projection = projection,
                 onAudioPacket = { pkt -> server.broadcastAudio(pkt) },
@@ -436,8 +462,6 @@ class DexForegroundService : Service() {
             audioCapture = audio
             if (audio.start()) {
                 DexEventBus.log("Audio", "Internal 48kHz stereo capture active")
-            } else {
-                DexEventBus.log("Audio", "Internal audio unavailable (video unaffected)")
             }
         }
 
@@ -447,14 +471,51 @@ class DexForegroundService : Service() {
 
     private fun handleControlMessage(json: JSONObject, session: DexWebServer.ClientSession) {
         val type = json.optString("type")
+        val desktop = if (activeStreamMode == StreamMode.DESKTOP) virtualDesktopPresentation else null
         val a11y = DexAccessibilityService.instance
+
         when (type) {
             "request_keyframe" -> videoEncoder?.requestKeyframe()
+
+            // Smooth DeX desktop cursor & floating window drag (ZERO AccessibilityService required!)
+            "move" -> {
+                val x = json.optDouble("x", 0.5).toFloat()
+                val y = json.optDouble("y", 0.5).toFloat()
+                desktop?.injectCursorMove(x, y)
+            }
+            "mousedown" -> {
+                val x = json.optDouble("x", 0.5).toFloat()
+                val y = json.optDouble("y", 0.5).toFloat()
+                val btn = json.optInt("button", 0)
+                if (desktop != null) {
+                    desktop.injectPointerDown(x, y, btn)
+                } else if (btn == 2) {
+                    a11y?.performGlobal("back")
+                } else if (btn == 1) {
+                    a11y?.performGlobal("home")
+                }
+            }
+            "mouseup" -> {
+                val x = json.optDouble("x", 0.5).toFloat()
+                val y = json.optDouble("y", 0.5).toFloat()
+                desktop?.injectPointerUp(x, y)
+            }
+            "scroll" -> {
+                val x = json.optDouble("x", 0.5).toFloat()
+                val y = json.optDouble("y", 0.5).toFloat()
+                val dy = json.optDouble("dy", -0.18).toFloat()
+                if (desktop != null) {
+                    desktop.injectScroll(x, y, dy)
+                } else {
+                    val sy = x.let { y.coerceIn(0.15f, 0.85f) }
+                    a11y?.performSwipeNormalized(x, sy, x, (sy + dy).coerceIn(0.05f, 0.95f), 140L)
+                }
+            }
             "tap" -> {
                 val x = json.optDouble("x", 0.5).toFloat()
                 val y = json.optDouble("y", 0.5).toFloat()
                 val dur = json.optLong("durationMs", 45L)
-                a11y?.performTapNormalized(x, y, dur)
+                if (desktop != null) desktop.injectTap(x, y) else a11y?.performTapNormalized(x, y, dur)
             }
             "swipe" -> {
                 val x1 = json.optDouble("x1", 0.5).toFloat()
@@ -462,14 +523,26 @@ class DexForegroundService : Service() {
                 val x2 = json.optDouble("x2", 0.5).toFloat()
                 val y2 = json.optDouble("y2", 0.5).toFloat()
                 val dur = json.optLong("durationMs", 160L)
-                a11y?.performSwipeNormalized(x1, y1, x2, y2, dur)
+                if (desktop != null) {
+                    desktop.injectScroll(x1, y1, (y2 - y1))
+                } else {
+                    a11y?.performSwipeNormalized(x1, y1, x2, y2, dur)
+                }
             }
-            "action" -> a11y?.performGlobal(json.optString("action"))
+            "action" -> {
+                val action = json.optString("action")
+                if (desktop != null) desktop.handleGlobalAction(action) else a11y?.performGlobal(action)
+            }
             "text" -> {
                 val text = json.optString("text")
-                if (text.isNotEmpty()) a11y?.injectText(text)
+                if (text.isNotEmpty()) {
+                    if (desktop != null) desktop.injectText(text) else a11y?.injectText(text)
+                }
             }
-            "key" -> a11y?.handleSpecialKey(json.optString("key"))
+            "key" -> {
+                val key = json.optString("key")
+                if (desktop != null) desktop.injectKey(key) else a11y?.handleSpecialKey(key)
+            }
             "launch_app" -> {
                 val pkg = json.optString("package")
                 val adjacent = json.optBoolean("adjacent", true)
@@ -481,8 +554,7 @@ class DexForegroundService : Service() {
                 }
             }
             "preset" -> {
-                val presetName = json.optString("preset")
-                val preset = QualityPreset.fromName(presetName)
+                val preset = QualityPreset.fromName(json.optString("preset"))
                 val prefs = (application as DexProApp).preferences
                 prefs.applyPreset(preset)
                 abrController.configure(preset.bitrateMbps, preset.minBitrateMbps, prefs.config.value.adaptiveBitrate)
@@ -498,6 +570,7 @@ class DexForegroundService : Service() {
                 mainHandler.post {
                     val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                     cm.setPrimaryClip(ClipData.newPlainText("DexPro", text))
+                    desktop?.injectText(text)
                     DexEventBus.log("Clipboard", "Received ${text.length} chars from PC")
                 }
             }
@@ -509,6 +582,33 @@ class DexForegroundService : Service() {
                 }
             }
         }
+    }
+
+    private fun showVirtualDesktopPresentation(display: Display) {
+        dismissVirtualDesktopPresentation()
+        try {
+            val prefs = (application as DexProApp).preferences
+            val pres = DexDesktopPresentation(
+                outerContext = this,
+                display = display,
+                pinnedPackagesProvider = { prefs.getPinnedPackages() },
+                notesGetter = { prefs.getDesktopNotes() },
+                notesSetter = { prefs.setDesktopNotes(it) }
+            )
+            pres.show()
+            virtualDesktopPresentation = pres
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to show Virtual Desktop presentation", e)
+            DexEventBus.log("Desktop", "Virtual desktop launch failed: ${e.message}", isError = true)
+        }
+    }
+
+    private fun dismissVirtualDesktopPresentation() {
+        try {
+            virtualDesktopPresentation?.dismiss()
+        } catch (_: Exception) {
+        }
+        virtualDesktopPresentation = null
     }
 
     private fun refreshExternalDisplay(forceLaunch: Boolean = false) {
@@ -544,13 +644,17 @@ class DexForegroundService : Service() {
         dismissExternalPresentation()
         try {
             val prefs = (application as DexProApp).preferences
-            val pres = ExternalDesktopPresentation(this, display) {
-                prefs.getPinnedPackages()
-            }
+            val pres = DexDesktopPresentation(
+                outerContext = this,
+                display = display,
+                pinnedPackagesProvider = { prefs.getPinnedPackages() },
+                notesGetter = { prefs.getDesktopNotes() },
+                notesSetter = { prefs.setDesktopNotes(it) }
+            )
             pres.show()
             externalPresentation = pres
         } catch (e: Exception) {
-            Log.e(TAG, "Failed to show ExternalDesktopPresentation", e)
+            Log.e(TAG, "Failed to show External Desktop", e)
             DexEventBus.log("Display", "External desktop launch failed: ${e.message}", isError = true)
         }
     }
@@ -566,6 +670,7 @@ class DexForegroundService : Service() {
     private fun stopStreaming() {
         mainHandler.removeCallbacks(watchdogRunnable)
         nsdAdvertiser?.stop()
+        dismissVirtualDesktopPresentation()
         audioCapture?.stop()
         audioCapture = null
         videoEncoder?.stop()
@@ -583,6 +688,7 @@ class DexForegroundService : Service() {
         DexEventBus.updateTelemetry {
             it.copy(
                 state = StreamState.IDLE,
+                virtualDisplayId = -1,
                 actualFps = 0,
                 actualBitrateMbps = 0f,
                 connectedClients = 0,
@@ -654,9 +760,14 @@ class DexForegroundService : Service() {
             Intent(this, DexForegroundService::class.java).apply { action = ACTION_STOP_STREAM },
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
+        val title = if (activeStreamMode == StreamMode.DESKTOP) {
+            "DexPro 1080p60 DeX Desktop Active"
+        } else {
+            "DexPro 1080p60 Mirror Active"
+        }
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_sys_upload)
-            .setContentTitle("DexPro 1080p60 Casting Active")
+            .setContentTitle(title)
             .setContentText(text)
             .setOngoing(true)
             .setContentIntent(openIntent)
@@ -674,6 +785,7 @@ class DexForegroundService : Service() {
         private const val CHANNEL_ID = "dexpro_stream_channel"
         private const val NOTIFICATION_ID = 4201
 
+        const val ACTION_START_DESKTOP_STREAM = "com.dexpro.app.ACTION_START_DESKTOP_STREAM"
         const val ACTION_START_STREAM = "com.dexpro.app.ACTION_START_STREAM"
         const val ACTION_STOP_STREAM = "com.dexpro.app.ACTION_STOP_STREAM"
         const val ACTION_START_EXTERNAL_DESKTOP = "com.dexpro.app.ACTION_START_EXTERNAL_DESKTOP"

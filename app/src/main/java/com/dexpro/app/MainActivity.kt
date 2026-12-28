@@ -118,8 +118,15 @@ private fun DexProRoot(activity: Activity) {
     }
 
     val startStream: () -> Unit = {
-        val mgr = activity.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-        projectionLauncher.launch(mgr.createScreenCaptureIntent())
+        if (config.streamMode == com.dexpro.app.model.StreamMode.DESKTOP) {
+            val svcIntent = Intent(activity, DexForegroundService::class.java).apply {
+                action = DexForegroundService.ACTION_START_DESKTOP_STREAM
+            }
+            ContextCompat.startForegroundService(activity, svcIntent)
+        } else {
+            val mgr = activity.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+            projectionLauncher.launch(mgr.createScreenCaptureIntent())
+        }
     }
 
     val stopStream: () -> Unit = {
@@ -179,6 +186,7 @@ private fun DexProRoot(activity: Activity) {
                     telemetry = telemetry,
                     accessibilityActive = accessibilityActive,
                     shizukuStatus = shizukuStatus,
+                    onSelectStreamMode = { mode -> prefs.update { it.copy(streamMode = mode) } },
                     onStartStream = startStream,
                     onStopStream = stopStream,
                     onLaunchExternalDesktop = launchExternalDesktop,
