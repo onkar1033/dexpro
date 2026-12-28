@@ -72,4 +72,17 @@ class Fmp4MuxerTest {
         assertEquals(idr.size, nalLen)
         assertTrue(seg.size == moofSize + mdatLen)
     }
+
+    @Test
+    fun muxVideoSample_detectsIdrNalAndCachesEvenWhenFlagIsFalse() {
+        val muxer = Fmp4Muxer(width = 1920, height = 1080, targetFps = 60)
+        muxer.onCodecConfig(annexB(sampleSps, samplePps))
+        assertNull(muxer.getLastKeyframeSegment())
+
+        val idr = byteArrayOf(0x65, 0x88.toByte(), 0x84.toByte(), 0x09)
+        val seg = muxer.muxVideoSample(annexB(idr), ptsUs = 33_333L, isKeyframe = false)
+        assertNotNull(seg)
+        assertNotNull(muxer.getLastKeyframeSegment())
+        assertEquals(seg!!.size, muxer.getLastKeyframeSegment()!!.size)
+    }
 }

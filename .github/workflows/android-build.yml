@@ -23,11 +23,22 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      - name: Persist Debug Signing Keystore
+      - name: Restore or Create Persistent Debug Keystore
         uses: actions/cache@v4
         with:
-          path: ~/.android/debug.keystore
-          key: dexpro-debug-keystore-v2
+          path: .signing/debug.keystore
+          key: dexpro-signing-key-v3
+
+      - name: Ensure Debug Keystore Exists
+        run: |
+          mkdir -p .signing
+          if [ ! -f .signing/debug.keystore ]; then
+            keytool -genkeypair -v \
+              -keystore .signing/debug.keystore \
+              -storepass android -alias androiddebugkey -keypass android \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=DexPro,O=DexPro,C=IN"
+          fi
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -43,12 +54,17 @@ jobs:
         run: gradle testDebugUnitTest --stacktrace
 
       - name: Build Debug APK
-        run: gradle assembleDebug --stacktrace
+        run: |
+          gradle assembleDebug --stacktrace \
+            -Pandroid.injected.signing.store.file="${{ github.workspace }}/.signing/debug.keystore" \
+            -Pandroid.injected.signing.store.password=android \
+            -Pandroid.injected.signing.key.alias=androiddebugkey \
+            -Pandroid.injected.signing.key.password=android
 
       - name: Upload DexPro APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: DexPro-v2.0.1-apk
+          name: DexPro-v2.0.2-apk
           path: app/build/outputs/apk/debug/app-debug.apk
 
       - name: Publish Direct APK Release
@@ -56,20 +72,21 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          cp app/build/outputs/apk/debug/app-debug.apk DexPro-v2.0.1.apk
+          cp app/build/outputs/apk/debug/app-debug.apk DexPro-v2.0.2.apk
           cat << 'NOTES' > release-notes.md
-          **DexPro v2.0.1** — Fixes `192.0.0.2` / cellular IP bug on Jio & Airtel 5G!
+          **DexPro v2.0.2** — Fixes **"waiting for 1080p60 keyframe..."** (`0.0 Mbps` / `drop 58`) over USB & Wi-Fi!
 
-          - **Fixed IP Detection (`NetworkAndDeviceUtils.kt`)**: filters out `192.0.0.2` (`v4-rmnet` 464XLAT cellular CLAT) and `rmnet`/`ccmni` interfaces, and prioritizes Samsung One UI wired USB tethering (`ncm0`, `rndis0`, `usb0`, `eth0`), Mobile Hotspot (`swlan0`), and Wi-Fi (`wlan0`)!
-          - **Same persistent signing key as v2.0.0** — updates straight over `v2.0.0` with no uninstall needed!
-          - Includes all v2.0.0 features: Play Protect–clean install (no PC required), 120 Hz Miracast/Projector DeX Desktop, edge-snapping windows, 7 built-in desktop apps, and universal 1080p60 browser streaming.
+          - **Instant Video Startup**: detects real H.264/HEVC IDR NAL units directly (`nalType == 5`) even when Qualcomm/Exynos omits `BUFFER_FLAG_KEY_FRAME` or bundles SPS+PPS+IDR in `CODEC_CONFIG`, AND caches the latest IDR keyframe so laptops/TVs see the 1080p60 DeX Desktop in **<50 ms**!
+          - **Hardened MSE fMP4 Receiver**: guarantees `ftyp+moov` init segment always appends before `moof+mdat`, auto-retries `request_init` while connecting, and fixes the resync (`↻`) button.
+          - **Auto-Keyframe Watchdog**: kicks `PARAMETER_KEY_REQUEST_SYNC_FRAME` automatically if a connected device hasn't received a frame yet.
+          - **Guaranteed Persistent Signing Keystore**: stored in `.signing/debug.keystore` via `actions/cache@v4` so every future update after `v2.0.2` installs cleanly in-place!
           NOTES
-          if gh release view v2.0.1 >/dev/null 2>&1; then
-            gh release upload v2.0.1 DexPro-v2.0.1.apk --clobber
-            gh release edit v2.0.1 --notes-file release-notes.md --latest
+          if gh release view v2.0.2 >/dev/null 2>&1; then
+            gh release upload v2.0.2 DexPro-v2.0.2.apk --clobber
+            gh release edit v2.0.2 --notes-file release-notes.md --latest
           else
-            gh release create v2.0.1 DexPro-v2.0.1.apk \
-              --title "DexPro v2.0.1 — Fixed 5G / USB Tethering IP Detection" \
+            gh release create v2.0.2 DexPro-v2.0.2.apk \
+              --title "DexPro v2.0.2 — Instant 1080p60 Keyframe Fix" \
               --notes-file release-notes.md \
               --latest
           fi

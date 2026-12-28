@@ -21,6 +21,7 @@ class Fmp4Muxer(
     private var sps: ByteArray? = null
     private var pps: ByteArray? = null
     private var initSegment: ByteArray? = null
+    private var lastKeyframeSegment: ByteArray? = null
     private var codecString: String = "avc1.64002a"
     private var sequenceNumber: Int = 1
     private var decodeTimeTicks: Long = 0L
@@ -44,6 +45,8 @@ class Fmp4Muxer(
     fun getCodecString(): String = synchronized(lock) { codecString }
 
     fun getInitSegment(): ByteArray? = synchronized(lock) { initSegment }
+
+    fun getLastKeyframeSegment(): ByteArray? = synchronized(lock) { lastKeyframeSegment }
 
     /**
      * Feeds Annex-B codec config bytes (SPS + PPS). Returns the newly built fMP4 init
@@ -91,6 +94,7 @@ class Fmp4Muxer(
 
         val avccStream = ByteArrayOutputStream(annexB.size + 16)
         var configChanged = false
+        var hasIdrNal = isKeyframe
 
         for (nal in nals) {
             if (nal.isEmpty()) continue
@@ -119,6 +123,7 @@ class Fmp4Muxer(
                     // Skip Access Unit Delimiter (AUD) to stay lean
                 }
                 else -> {
+                    if (nalType == 5) hasIdrNal = true
                     avccStream.write((nal.size ushr 24) and 0xFF)
                     avccStream.write((nal.size ushr 16) and 0xFF)
                     avccStream.write((nal.size ushr 8) and 0xFF)
@@ -155,14 +160,18 @@ class Fmp4Muxer(
             baseMediaDecodeTime = tfdt,
             sampleDuration = durationTicks,
             sampleSize = avccData.size,
-            isKeyframe = isKeyframe
+            isKeyframe = hasIdrNal
         )
         val mdat = box("mdat", avccData)
 
-        return ByteArray(moof.size + mdat.size).also {
+        val segment = ByteArray(moof.size + mdat.size).also {
             System.arraycopy(moof, 0, it, 0, moof.size)
             System.arraycopy(mdat, 0, it, moof.size, mdat.size)
         }
+        if (hasIdrNal) {
+            lastKeyframeSegment = segment
+        }
+        return segment
     }
 
     fun reset() {
@@ -170,6 +179,7 @@ class Fmp4Muxer(
             sps = null
             pps = null
             initSegment = null
+            lastKeyframeSegment = null
             sequenceNumber = 1
             decodeTimeTicks = 0L
             lastPtsUs = -1L

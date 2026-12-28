@@ -104,6 +104,9 @@ class DexForegroundService : Service() {
                 val ips = NetworkAndDeviceUtils.getLocalIpv4Addresses()
                 val cfg = (application as DexProApp).preferences.config.value
                 val url = if (ips.isNotEmpty()) "http://${ips.first()}:${cfg.serverPort}" else "http://127.0.0.1:${cfg.serverPort}"
+                if (t.connectedClients > 0 && (t.keyframesSent == 0L || t.actualFps == 0)) {
+                    videoEncoder?.requestKeyframe()
+                }
 
                 DexEventBus.updateTelemetry {
                     it.copy(
@@ -297,6 +300,7 @@ class DexForegroundService : Service() {
             },
             onClientJoined = { videoEncoder?.getCachedConfigPacket() },
             onMseInitSegment = { muxer.getInitSegment() },
+            onMseLastKeyframe = { muxer.getLastKeyframeSegment() },
             onRequestKeyframe = { videoEncoder?.requestKeyframe() },
             onControlMessage = { json, session -> handleControlMessage(json, session) },
             onFrameDropped = {

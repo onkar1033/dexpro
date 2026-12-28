@@ -146,8 +146,17 @@
     try { mseVideo.removeAttribute('src'); mseVideo.load(); } catch (_) {}
   }
 
+  let mseHasInit = false;
+  let lastMseInit = null;
+
+  function isFtypBox(u8) {
+    return u8 && u8.byteLength >= 8 &&
+      u8[4] === 0x66 && u8[5] === 0x74 && u8[6] === 0x79 && u8[7] === 0x70;
+  }
+
   function initMseStream(codecString) {
     destroyMse();
+    mseHasInit = false;
     mseCodecStr = codecString || 'avc1.64002a';
     const mime = `video/mp4; codecs="${mseCodecStr}"`;
     if (!('MediaSource' in window) || !MediaSource.isTypeSupported(mime)) {
@@ -176,7 +185,14 @@
           }
           flushMseQueue();
         });
+        sourceBuffer.addEventListener('error', () => {
+          mseHasInit = false;
+          sendControl({ type: 'request_init' });
+        });
         mseVideo.play().catch(() => {});
+        if (lastMseInit && !mseHasInit) {
+          mseQueue.unshift(lastMseInit);
+        }
         flushMseQueue();
       } catch (e) {
         console.error('MSE SourceBuffer error:', e);
@@ -189,8 +205,22 @@
   function flushMseQueue() {
     if (!sourceBuffer || sourceBuffer.updating || mseQueue.length === 0) return;
     const chunk = mseQueue.shift();
+    if (isFtypBox(chunk)) {
+      lastMseInit = chunk;
+      mseHasInit = true;
+    } else if (!mseHasInit) {
+      // Never feed moof+mdat before ftyp+moov init segment!
+      if (lastMseInit) {
+        mseQueue.unshift(chunk);
+        mseQueue.unshift(lastMseInit);
+      } else {
+        sendControl({ type: 'request_init' });
+      }
+      return;
+    }
     try {
       sourceBuffer.appendBuffer(chunk);
+      if (mseHasInit && mseVideo.paused) mseVideo.play().catch(() => {});
     } catch (e) {
       if (e.name === 'QuotaExceededError') {
         try {
@@ -203,7 +233,8 @@
       } else {
         droppedFramesTotal++;
         mseQueue = [];
-        sendControl({ type: 'request_keyframe' });
+        mseHasInit = false;
+        sendControl({ type: 'request_init' });
       }
     }
   }
@@ -212,8 +243,10 @@
     if (mseVideo.videoWidth && mseVideo.videoHeight) {
       statRes.textContent = `${mseVideo.videoWidth}×${mseVideo.videoHeight}`;
     }
+    mseVideo.play().catch(() => {});
   });
   mseVideo.addEventListener('playing', () => {
+    clearInterval(window._dexKeyRetry);
     setConnState('live', 'Streaming Universal 1080p60 (MSE)');
   });
 
@@ -363,7 +396,19 @@
       reconnectDelay = 300;
       waitingForKeyframe = true;
       setConnState('connecting', `Connected (${statEngine.textContent}) — waiting for 1080p60 keyframe…`);
-      sendControl({ type: 'request_keyframe' });
+      sendControl({ type: 'request_init' });
+      let waitTicks = 0;
+      clearInterval(window._dexKeyRetry);
+      window._dexKeyRetry = setInterval(() => {
+        if (!overlayBanner.classList.contains('visible')) {
+          clearInterval(window._dexKeyRetry);
+          return;
+        }
+        waitTicks++;
+        if (ws && ws.readyState === WebSocket.OPEN) {
+          sendControl({ type: waitTicks % 2 === 0 ? 'request_init' : 'request_keyframe' });
+        }
+      }, 1200);
       pingTimer = setInterval(() => {
         sendControl({ type: 'ping', ts: performance.now(), rtt: Math.round(lastRtt) });
       }, 1500);
@@ -572,7 +617,8 @@
 
   document.getElementById('btnKeyframe').addEventListener('click', () => {
     waitingForKeyframe = true;
-    sendControl({ type: 'request_keyframe' });
+    mseHasInit = false;
+    sendControl({ type: 'request_init' });
     showToast('Requested fresh 1080p keyframe');
   });
 

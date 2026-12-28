@@ -206,11 +206,14 @@ class VideoStreamEncoder(
 
                 if (buffer != null && info.size > 0) {
                     val isConfig = (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0
-                    val isKeyframe = (info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0
+                    val flagKeyframe = (info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0
                     buffer.position(info.offset)
                     buffer.limit(info.offset + info.size)
                     val bytes = ByteArray(info.size)
                     buffer.get(bytes)
+
+                    val hasIdr = containsIdrNal(bytes, isHevc)
+                    val isKeyframe = flagKeyframe || hasIdr
 
                     if (isConfig) {
                         cachedConfigBytes = bytes.copyOf()
@@ -223,6 +226,22 @@ class VideoStreamEncoder(
                         )
                         onEncodedPacket(packet, false, true)
                         onRawAnnexB(bytes, info.presentationTimeUs, false, true, isHevc)
+                        // Some Qualcomm/Exynos encoders bundle SPS+PPS+IDR inside one CODEC_CONFIG buffer
+                        if (hasIdr) {
+                            val idrPacket = ProtocolFrames.encodeVideoFrame(
+                                payload = bytes,
+                                ptsUs = info.presentationTimeUs,
+                                isKeyframe = true,
+                                isConfig = false,
+                                isHevc = isHevc
+                            )
+                            framesSent.incrementAndGet()
+                            framesInWindow.incrementAndGet()
+                            bytesInWindow.addAndGet(bytes.size.toLong())
+                            keyframesSent.incrementAndGet()
+                            onEncodedPacket(idrPacket, true, false)
+                            onRawAnnexB(bytes, info.presentationTimeUs, true, false, isHevc)
+                        }
                     } else {
                         // Prepend SPS/PPS/VPS directly onto IDR keyframes so late joiners decode immediately
                         val payload = if (isKeyframe && cachedConfigBytes != null) {
@@ -346,5 +365,31 @@ class VideoStreamEncoder(
 
     companion object {
         private const val TAG = "DexProVideoEncoder"
+
+        fun containsIdrNal(annexB: ByteArray, isHevc: Boolean): Boolean {
+            var i = 0
+            while (i + 4 <= annexB.size) {
+                val nalPos = when {
+                    i + 4 < annexB.size && annexB[i].toInt() == 0 && annexB[i + 1].toInt() == 0 &&
+                        annexB[i + 2].toInt() == 0 && annexB[i + 3].toInt() == 1 -> i + 4
+                    annexB[i].toInt() == 0 && annexB[i + 1].toInt() == 0 &&
+                        annexB[i + 2].toInt() == 1 -> i + 3
+                    else -> -1
+                }
+                if (nalPos > 0 && nalPos < annexB.size) {
+                    val hdr = annexB[nalPos].toInt() and 0xFF
+                    if (isHevc) {
+                        val t = (hdr ushr 1) and 0x3F
+                        if (t == 19 || t == 20) return true
+                    } else {
+                        if ((hdr and 0x1F) == 5) return true
+                    }
+                    i = nalPos + 1
+                } else {
+                    i++
+                }
+            }
+            return false
+        }
     }
 }

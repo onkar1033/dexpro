@@ -39,6 +39,7 @@ class DexWebServer(
     private val onClientCountChanged: (Int) -> Unit,
     private val onClientJoined: () -> ByteArray?,
     private val onMseInitSegment: () -> ByteArray?,
+    private val onMseLastKeyframe: () -> ByteArray?,
     private val onRequestKeyframe: () -> Unit,
     private val onControlMessage: (JSONObject, ClientSession) -> Unit,
     private val onFrameDropped: () -> Unit,
@@ -290,6 +291,9 @@ class DexWebServer(
         onMseInitSegment()?.let { init ->
             client.enqueue(init, isKeyframe = false, isInit = true)
         }
+        onMseLastKeyframe()?.let { idr ->
+            client.enqueue(idr, isKeyframe = true, isInit = false)
+        }
         onRequestKeyframe()
 
         try {
@@ -363,6 +367,9 @@ class DexWebServer(
             onMseInitSegment()?.let { initSeg ->
                 session.enqueueVideo(initSeg, isKeyframe = false, isConfig = true)
             }
+            onMseLastKeyframe()?.let { idrSeg ->
+                session.enqueueVideo(idrSeg, isKeyframe = true, isConfig = false)
+            }
         } else {
             onClientJoined()?.let { cfgPacket ->
                 session.enqueueVideo(cfgPacket, isKeyframe = false, isConfig = true)
@@ -378,17 +385,27 @@ class DexWebServer(
                         val text = String(frame.payload, Charsets.UTF_8)
                         try {
                             val json = JSONObject(text)
-                            if (json.optString("type") == "ping") {
-                                val ts = json.optLong("ts", 0L)
-                                session.sendJson(JSONObject().apply {
-                                    put("type", "pong")
-                                    put("ts", ts)
-                                    put("serverTs", System.currentTimeMillis())
-                                })
-                                val rtt = json.optLong("rtt", -1L)
-                                if (rtt >= 0L) onRttMeasured(rtt)
-                            } else {
-                                onControlMessage(json, session)
+                            when (json.optString("type")) {
+                                "ping" -> {
+                                    val ts = json.optLong("ts", 0L)
+                                    session.sendJson(JSONObject().apply {
+                                        put("type", "pong")
+                                        put("ts", ts)
+                                        put("serverTs", System.currentTimeMillis())
+                                    })
+                                    val rtt = json.optLong("rtt", -1L)
+                                    if (rtt >= 0L) onRttMeasured(rtt)
+                                }
+                                "request_init" -> {
+                                    if (isMse) {
+                                        onMseInitSegment()?.let { session.enqueueVideo(it, false, true) }
+                                        onMseLastKeyframe()?.let { session.enqueueVideo(it, true, false) }
+                                    } else {
+                                        onClientJoined()?.let { session.enqueueVideo(it, false, true) }
+                                    }
+                                    onRequestKeyframe()
+                                }
+                                else -> onControlMessage(json, session)
                             }
                         } catch (e: Exception) {
                             Log.w(TAG, "Malformed control JSON: ${e.message}")
@@ -628,6 +645,8 @@ class DexWebServer(
         private var writerThread: Thread? = null
         @Volatile
         private var awaitingKeyframe = isMse // MSE starts cleanly on IDR keyframe right after init
+        @Volatile
+        private var seenFirstKeyframe = !isMse
 
         fun isOpen(): Boolean = open.get() && !socket.isClosed
 
@@ -651,8 +670,9 @@ class DexWebServer(
             if (!open.get()) return
             if (isKeyframe) {
                 awaitingKeyframe = false
+                seenFirstKeyframe = true
             } else if (!isConfig && awaitingKeyframe) {
-                onFrameDropped()
+                if (seenFirstKeyframe) onFrameDropped()
                 return
             }
 
