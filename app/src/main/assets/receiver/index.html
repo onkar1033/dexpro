@@ -3,13 +3,14 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>DexPro — 1080p60 Desktop Receiver</title>
+  <title>DexPro — Universal 1080p60 Desktop Receiver</title>
   <link rel="stylesheet" href="/receiver.css" />
 </head>
 <body>
   <div id="app">
     <div id="stage">
       <canvas id="videoCanvas" tabindex="0"></canvas>
+      <video id="mseVideo" class="hidden" autoplay muted playsinline tabindex="0"></video>
 
       <div id="overlayBanner" class="overlay visible">
         <div class="overlay-card">
@@ -25,7 +26,8 @@
           </div>
           <div id="codecWarning" class="warn-box hidden"></div>
           <div class="overlay-hint">
-            Tip: For &lt;15 ms latency and automatic WebCodecs over USB, run <code>dexpro-connect.py</code> or <code>adb forward tcp:8080 tcp:8080</code> and open <code>http://127.0.0.1:8080</code>.
+            Works on <strong>any laptop, PC, Mac, TV, or projector</strong> over Wi-Fi — zero flags or install needed.<br />
+            For &lt;15 ms USB Turbo: <code>adb forward tcp:8080 tcp:8080</code> → <code>http://127.0.0.1:8080</code> · Smart TV mode: <a href="/tv" style="color:#22d3ee">/tv</a> · VLC: <code>/live.mp4</code>
           </div>
         </div>
       </div>
@@ -41,15 +43,22 @@
       <div class="tb-group">
         <span class="status-dot" id="statusDot"></span>
         <span class="tb-brand">DexPro</span>
+        <span class="pill accent" id="statEngine">AUTO</span>
         <span class="pill" id="statRes">1920×1080</span>
         <span class="pill" id="statFps">0 fps</span>
         <span class="pill" id="statBitrate">0.0 Mbps</span>
         <span class="pill" id="statRtt">-- ms</span>
         <span class="pill muted" id="statDrops">drop 0</span>
-        <span class="pill accent" id="statCodec">H.264</span>
+        <span class="pill" id="statCodec">H.264</span>
       </div>
 
       <div class="tb-group">
+        <select id="engineSelect" title="Streaming Engine">
+          <option value="auto" selected>Engine: Auto</option>
+          <option value="webcodecs">WebCodecs (&lt;15ms)</option>
+          <option value="mse">Universal MSE (HTTP)</option>
+        </select>
+
         <select id="presetSelect" title="Stream Quality">
           <option value="USB_TURBO">1080p60 · 20 Mbps (USB)</option>
           <option value="WIFI_CRISP" selected>1080p60 · 14 Mbps (Crisp)</option>
@@ -65,6 +74,7 @@
         <button class="btn icon" id="btnShot" title="Save 1080p Screenshot">📷</button>
         <button class="btn icon" id="btnKeyframe" title="Force Instant Keyframe">↻</button>
         <button class="btn icon" id="btnScale" title="Toggle Fit / Fill">⤢</button>
+        <button class="btn icon" id="btnTvMode" title="Smart TV / Projector Fullscreen">TV</button>
         <button class="btn icon" id="btnFullscreen" title="Fullscreen Desktop">⛶</button>
         <span class="divider"></span>
         <button class="btn nav" id="btnBack" title="Back (Esc / Right-click)">◀</button>

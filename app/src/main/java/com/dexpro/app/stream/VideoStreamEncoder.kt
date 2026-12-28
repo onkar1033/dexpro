@@ -30,6 +30,7 @@ class VideoStreamEncoder(
     private val streamWidth: Int,
     private val streamHeight: Int,
     private val onEncodedPacket: (packet: ByteArray, isKeyframe: Boolean, isConfig: Boolean) -> Unit,
+    private val onRawAnnexB: (bytes: ByteArray, ptsUs: Long, isKeyframe: Boolean, isConfig: Boolean, isHevc: Boolean) -> Unit = { _, _, _, _, _ -> },
     private val onCodecReady: (encoderName: String, width: Int, height: Int, codec: VideoCodec) -> Unit,
     private val onStatsSample: (fps: Int, bitrateMbps: Float, keyframes: Long, frames: Long) -> Unit,
     private val onError: (String) -> Unit
@@ -200,6 +201,7 @@ class VideoStreamEncoder(
                             isHevc = isHevc
                         )
                         onEncodedPacket(packet, false, true)
+                        onRawAnnexB(bytes, info.presentationTimeUs, false, true, isHevc)
                     } else {
                         // Prepend SPS/PPS/VPS directly onto IDR keyframes so late joiners decode immediately
                         val payload = if (isKeyframe && cachedConfigBytes != null) {
@@ -223,6 +225,7 @@ class VideoStreamEncoder(
                         bytesInWindow.addAndGet(payload.size.toLong())
                         if (isKeyframe) keyframesSent.incrementAndGet()
                         onEncodedPacket(packet, isKeyframe, false)
+                        onRawAnnexB(bytes, info.presentationTimeUs, isKeyframe, false, isHevc)
                         if (sent == 1L) {
                             Log.i(TAG, "First 1080p encoded frame dispatched (${payload.size} B, key=$isKeyframe)")
                         }

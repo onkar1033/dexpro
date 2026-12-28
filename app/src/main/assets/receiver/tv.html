@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DexPro TV & Projector Cast</title>
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #000;
+      color: #f1f5f9;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    #tvVideo, #tvCanvas {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      object-fit: contain;
+      background: #000;
+    }
+    .hidden { display: none !important; }
+    #hud {
+      position: fixed;
+      top: 18px;
+      left: 50%;
+      transform: translateX(-50%);
+      padding: 8px 18px;
+      border-radius: 999px;
+      background: rgba(10, 16, 28, 0.85);
+      border: 1px solid rgba(34, 211, 238, 0.4);
+      font-size: 14px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      transition: opacity 0.4s ease;
+      z-index: 10;
+    }
+    #hud.fade { opacity: 0; pointer-events: none; }
+    .dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: #f59e0b;
+    }
+    .dot.live { background: #10b981; box-shadow: 0 0 12px #10b981; }
+    #hint {
+      position: fixed;
+      bottom: 18px;
+      left: 50%;
+      transform: translateX(-50%);
+      padding: 8px 16px;
+      border-radius: 10px;
+      background: rgba(10, 16, 28, 0.72);
+      color: #cbd5e1;
+      font-size: 12px;
+      transition: opacity 0.4s ease;
+    }
+    #hint.fade { opacity: 0; pointer-events: none; }
+  </style>
+</head>
+<body>
+  <video id="tvVideo" autoplay muted playsinline></video>
+  <canvas id="tvCanvas" class="hidden"></canvas>
+  <div id="hud"><span class="dot" id="dot"></span><span id="status">DexPro TV — Connecting 1080p60…</span></div>
+  <div id="hint">Press OK / Enter for fullscreen • Auto-reconnects on Wi-Fi dips</div>
+
+  <script>
+    (() => {
+      const video = document.getElementById('tvVideo');
+      const dot = document.getElementById('dot');
+      const status = document.getElementById('status');
+      const hud = document.getElementById('hud');
+      const hint = document.getElementById('hint');
+      const pin = new URLSearchParams(location.search).get('pin') || '';
+
+      let ws = null;
+      let ms = null;
+      let sb = null;
+      let queue = [];
+      let codec = 'avc1.64002a';
+      let retryMs = 400;
+      let fadeTimer = null;
+
+      function setLive(live, text) {
+        status.textContent = text;
+        dot.classList.toggle('live', live);
+        hud.classList.remove('fade');
+        clearTimeout(fadeTimer);
+        if (live) {
+          fadeTimer = setTimeout(() => {
+            hud.classList.add('fade');
+            hint.classList.add('fade');
+          }, 2600);
+        }
+      }
+
+      function appendNext() {
+        if (!sb || sb.updating || queue.length === 0) return;
+        const seg = queue.shift();
+        try {
+          sb.appendBuffer(seg);
+        } catch (e) {
+          if (e.name === 'QuotaExceededError') {
+            try {
+              const end = video.buffered.length ? video.buffered.end(0) : 0;
+              if (end > 2) sb.remove(0, end - 1.5);
+              queue.unshift(seg);
+            } catch (_) {}
+          } else {
+            queue = [];
+          }
+        }
+      }
+
+      function initMse(codecStr) {
+        codec = codecStr || 'avc1.64002a';
+        const mime = `video/mp4; codecs="${codec}"`;
+        if (!('MediaSource' in window) || !MediaSource.isTypeSupported(mime)) {
+          // Ultra-compatible direct chunked /live.mp4 fallback for older Smart TVs/projectors
+          const q = pin ? `?pin=${encodeURIComponent(pin)}` : '';
+          video.src = `/live.mp4${q}`;
+          video.play().catch(() => {});
+          setLive(true, 'DexPro TV • Direct MP4');
+          return false;
+        }
+        queue = [];
+        ms = new MediaSource();
+        video.src = URL.createObjectURL(ms);
+        ms.addEventListener('sourceopen', () => {
+          try {
+            sb = ms.addSourceBuffer(mime);
+            sb.mode = 'sequence';
+            sb.addEventListener('updateend', () => {
+              // Pin playback tightly to live edge so zero lag builds up
+              if (video.buffered.length) {
+                const end = video.buffered.end(video.buffered.length - 1);
+                if (end - video.currentTime > 0.35) video.currentTime = Math.max(0, end - 0.1);
+                if (end > 8) {
+                  try { if (!sb.updating) sb.remove(0, end - 3); } catch (_) {}
+                }
+              }
+              appendNext();
+            });
+            video.play().catch(() => {});
+          } catch (_) {
+            setLive(false, 'Codec unsupported — switch phone encoder to H.264');
+          }
+        });
+        return true;
+      }
+
+      function connect() {
+        const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+        const qs = '?mode=mse' + (pin ? `&pin=${encodeURIComponent(pin)}` : '');
+        setLive(false, 'Connecting to DexPro phone…');
+        ws = new WebSocket(`${proto}://${location.host}/ws${qs}`);
+        ws.binaryType = 'arraybuffer';
+
+        ws.onopen = () => {
+          retryMs = 400;
+          setLive(false, 'Connected — buffering 1080p60…');
+        };
+        ws.onmessage = (ev) => {
+          if (typeof ev.data === 'string') {
+            try {
+              const msg = JSON.parse(ev.data);
+              if (msg.type === 'hello') {
+                initMse(msg.mseCodec || 'avc1.64002a');
+                setLive(true, `DexPro TV • ${msg.width || 1920}×${msg.height || 1080}`);
+              }
+            } catch (_) {}
+            return;
+          }
+          if (sb && queue.length < 30) {
+            queue.push(new Uint8Array(ev.data));
+            appendNext();
+          }
+        };
+        ws.onclose = () => {
+          setLive(false, 'Signal lost — auto-reconnecting…');
+          setTimeout(connect, retryMs);
+          retryMs = Math.min(retryMs * 1.5, 2500);
+        };
+      }
+
+      function toggleFs() {
+        if (!document.fullscreenElement) document.documentElement.requestFullscreen().catch(() => {});
+        else document.exitFullscreen().catch(() => {});
+      }
+
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') toggleFs();
+      });
+      document.addEventListener('click', () => {
+        video.play().catch(() => {});
+        toggleFs();
+      });
+
+      connect();
+    })();
+  </script>
+</body>
+</html>

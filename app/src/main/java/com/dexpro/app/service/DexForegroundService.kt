@@ -14,6 +14,8 @@ import android.content.pm.ServiceInfo
 import android.hardware.display.DisplayManager
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
+import android.net.ConnectivityManager
+import android.net.Network
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Handler
@@ -33,23 +35,26 @@ import com.dexpro.app.model.StreamState
 import com.dexpro.app.server.DexWebServer
 import com.dexpro.app.stream.AdaptiveBitrateController
 import com.dexpro.app.stream.AudioStreamCapture
+import com.dexpro.app.stream.Fmp4Muxer
 import com.dexpro.app.stream.VideoStreamEncoder
 import com.dexpro.app.util.AppCatalog
 import com.dexpro.app.util.CoordinateMapper
 import com.dexpro.app.util.DexEventBus
 import com.dexpro.app.util.NetworkAndDeviceUtils
+import com.dexpro.app.util.NsdAdvertiser
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.atomic.AtomicLong
 
 /**
- * Keep-alive foreground service powering:
+ * Keep-alive foreground service powering reliable universal casting:
  * - Zero-drop 1080p60 hardware MediaCodec streaming
- * - Low-latency embedded HTTP + WebSocket server
- * - Internal audio capture (Android 10+ AudioPlaybackCapture)
+ * - Dual transport: WebCodecs (<15ms USB/HTTPS) + Universal fMP4 MSE (plain HTTP Wi-Fi / TV / Projector) + /live.mp4
+ * - Internal 48kHz stereo audio capture
+ * - mDNS LAN advertisement (`DexPro`)
+ * - Automatic Wi-Fi / Hotspot IP refresh via ConnectivityManager.NetworkCallback
  * - Partial WakeLock + WifiLock (WIFI_MODE_FULL_LOW_LATENCY)
  * - Automatic External USB-C/HDMI Desktop Mode via DisplayListener
- * - Remote control handling (mouse, keyboard, clipboard, app launcher, quality switch)
  */
 class DexForegroundService : Service() {
 
@@ -59,10 +64,13 @@ class DexForegroundService : Service() {
     private var audioCapture: AudioStreamCapture? = null
     private var webServer: DexWebServer? = null
     private var externalPresentation: ExternalDesktopPresentation? = null
+    private var fmp4Muxer: Fmp4Muxer? = null
+    private var nsdAdvertiser: NsdAdvertiser? = null
 
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
     private var displayManager: DisplayManager? = null
+    private var connectivityManager: ConnectivityManager? = null
 
     private lateinit var abrController: AdaptiveBitrateController
     private val droppedFrames = AtomicLong(0)
@@ -73,6 +81,11 @@ class DexForegroundService : Service() {
         override fun onDisplayAdded(displayId: Int) = refreshExternalDisplay()
         override fun onDisplayRemoved(displayId: Int) = refreshExternalDisplay()
         override fun onDisplayChanged(displayId: Int) = refreshExternalDisplay()
+    }
+
+    private val networkCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) = refreshNetworkUrls()
+        override fun onLost(network: Network) = refreshNetworkUrls()
     }
 
     private val watchdogRunnable = object : Runnable {
@@ -102,7 +115,6 @@ class DexForegroundService : Service() {
                     )
                 }
 
-                // Push lightweight telemetry update to connected browser receivers
                 webServer?.broadcastControl(JSONObject().apply {
                     put("type", "telemetry")
                     put("droppedFrames", droppedFrames.get())
@@ -121,6 +133,14 @@ class DexForegroundService : Service() {
         createNotificationChannel()
         displayManager = getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
         displayManager?.registerDisplayListener(displayListener, mainHandler)
+
+        connectivityManager = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        try {
+            connectivityManager?.registerDefaultNetworkCallback(networkCallback)
+        } catch (_: Exception) {
+        }
+
+        nsdAdvertiser = NsdAdvertiser(this)
 
         val cfg = (application as DexProApp).preferences.config.value
         abrController = AdaptiveBitrateController(
@@ -170,10 +190,25 @@ class DexForegroundService : Service() {
         stopStreaming()
         dismissExternalPresentation()
         displayManager?.unregisterDisplayListener(displayListener)
+        try {
+            connectivityManager?.unregisterNetworkCallback(networkCallback)
+        } catch (_: Exception) {
+        }
         super.onDestroy()
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
+
+    private fun refreshNetworkUrls() {
+        mainHandler.post {
+            val ips = NetworkAndDeviceUtils.getLocalIpv4Addresses()
+            val cfg = (application as DexProApp).preferences.config.value
+            val url = if (ips.isNotEmpty()) "http://${ips.first()}:${cfg.serverPort}" else "http://127.0.0.1:${cfg.serverPort}"
+            DexEventBus.updateTelemetry {
+                it.copy(localIps = ips, serverUrl = url, usbUrl = "http://127.0.0.1:${cfg.serverPort}")
+            }
+        }
+    }
 
     private fun startForegroundSafe(hasProjection: Boolean) {
         val notification = buildNotification("Starting DexPro 1080p60 server…")
@@ -207,6 +242,17 @@ class DexForegroundService : Service() {
         droppedInWindow.set(0)
         abrController.configure(cfg.targetBitrateMbps, cfg.minBitrateMbps, cfg.adaptiveBitrate)
 
+        val dm = resources.displayMetrics
+        val (streamW, streamH) = CoordinateMapper.computeAlignedStreamSize(
+            sourceWidth = dm.widthPixels,
+            sourceHeight = dm.heightPixels,
+            maxWidth = cfg.targetWidth,
+            maxHeight = cfg.targetHeight,
+            lockExactLandscape1080p = cfg.lockResolution1080p
+        )
+        val muxer = Fmp4Muxer(width = streamW, height = streamH, targetFps = cfg.targetFps)
+        fmp4Muxer = muxer
+
         val ips = NetworkAndDeviceUtils.getLocalIpv4Addresses()
         val url = if (ips.isNotEmpty()) "http://${ips.first()}:${cfg.serverPort}" else "http://127.0.0.1:${cfg.serverPort}"
 
@@ -221,7 +267,7 @@ class DexForegroundService : Service() {
                 targetBitrateMbps = cfg.targetBitrateMbps,
                 codecLabel = cfg.codec.shortLabel,
                 resolutionLocked = cfg.lockResolution1080p,
-                transportLabel = "Listening (Wi-Fi / USB)"
+                transportLabel = "Ready (Wi-Fi / TV / USB)"
             )
         }
 
@@ -232,11 +278,12 @@ class DexForegroundService : Service() {
                 DexEventBus.updateTelemetry {
                     it.copy(
                         connectedClients = count,
-                        transportLabel = if (count > 0) "Live ($count connected)" else "Waiting for receiver"
+                        transportLabel = if (count > 0) "Live ($count connected)" else "Waiting for device"
                     )
                 }
             },
             onClientJoined = { videoEncoder?.getCachedConfigPacket() },
+            onMseInitSegment = { muxer.getInitSegment() },
             onRequestKeyframe = { videoEncoder?.requestKeyframe() },
             onControlMessage = { json, session -> handleControlMessage(json, session) },
             onFrameDropped = {
@@ -268,6 +315,7 @@ class DexForegroundService : Service() {
                     put("fps", t.actualFps)
                     put("targetFps", liveCfg.targetFps)
                     put("codec", t.codecLabel)
+                    put("mseCodec", muxer.getCodecString())
                     put("preset", liveCfg.preset.name)
                     put("requirePin", liveCfg.requirePin)
                     put("droppedFrames", t.droppedFrames)
@@ -285,6 +333,7 @@ class DexForegroundService : Service() {
             return
         }
         webServer = server
+        nsdAdvertiser?.start(cfg.serverPort)
 
         val projectionMgr = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
         val projection = try {
@@ -313,15 +362,6 @@ class DexForegroundService : Service() {
             }
         }, mainHandler)
         mediaProjection = projection
-
-        val dm = resources.displayMetrics
-        val (streamW, streamH) = CoordinateMapper.computeAlignedStreamSize(
-            sourceWidth = dm.widthPixels,
-            sourceHeight = dm.heightPixels,
-            maxWidth = cfg.targetWidth,
-            maxHeight = cfg.targetHeight,
-            lockExactLandscape1080p = cfg.lockResolution1080p
-        )
         server.updateStreamSize(streamW, streamH)
 
         val encoder = VideoStreamEncoder(
@@ -333,7 +373,27 @@ class DexForegroundService : Service() {
             onEncodedPacket = { packet, isKey, isCfg ->
                 server.broadcastVideo(packet, isKey, isCfg)
             },
+            onRawAnnexB = { bytes, ptsUs, isKey, isCfg, isHevc ->
+                // Universal fMP4 muxing runs for H.264 so plain HTTP laptops/TVs/projectors work with zero flags
+                if (!isHevc) {
+                    if (isCfg) {
+                        muxer.onCodecConfig(bytes)?.let { initSeg ->
+                            server.broadcastFmp4Init(initSeg)
+                        }
+                    } else {
+                        val prevInit = muxer.getInitSegment()
+                        muxer.muxVideoSample(bytes, ptsUs, isKey)?.let { seg ->
+                            val curInit = muxer.getInitSegment()
+                            if (curInit != null && curInit !== prevInit) {
+                                server.broadcastFmp4Init(curInit)
+                            }
+                            server.broadcastFmp4Segment(seg, isKey)
+                        }
+                    }
+                }
+            },
             onCodecReady = { name, w, h, activeCodec ->
+                muxer.configureSize(w, h, cfg.targetFps)
                 DexEventBus.log("Encoder", "Locked ${w}×${h} @ ${cfg.targetFps}fps via $name (${activeCodec.shortLabel})")
                 DexEventBus.updateTelemetry {
                     it.copy(
@@ -404,16 +464,12 @@ class DexForegroundService : Service() {
                 val dur = json.optLong("durationMs", 160L)
                 a11y?.performSwipeNormalized(x1, y1, x2, y2, dur)
             }
-            "action" -> {
-                a11y?.performGlobal(json.optString("action"))
-            }
+            "action" -> a11y?.performGlobal(json.optString("action"))
             "text" -> {
                 val text = json.optString("text")
                 if (text.isNotEmpty()) a11y?.injectText(text)
             }
-            "key" -> {
-                a11y?.handleSpecialKey(json.optString("key"))
-            }
+            "key" -> a11y?.handleSpecialKey(json.optString("key"))
             "launch_app" -> {
                 val pkg = json.optString("package")
                 val adjacent = json.optBoolean("adjacent", true)
@@ -509,10 +565,13 @@ class DexForegroundService : Service() {
 
     private fun stopStreaming() {
         mainHandler.removeCallbacks(watchdogRunnable)
+        nsdAdvertiser?.stop()
         audioCapture?.stop()
         audioCapture = null
         videoEncoder?.stop()
         videoEncoder = null
+        fmp4Muxer?.reset()
+        fmp4Muxer = null
         try {
             mediaProjection?.stop()
         } catch (_: Exception) {
@@ -597,7 +656,7 @@ class DexForegroundService : Service() {
         )
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_sys_upload)
-            .setContentTitle("DexPro 1080p60 Active")
+            .setContentTitle("DexPro 1080p60 Casting Active")
             .setContentText(text)
             .setOngoing(true)
             .setContentIntent(openIntent)
@@ -607,7 +666,7 @@ class DexForegroundService : Service() {
 
     private fun updateNotification(url: String, w: Int, h: Int, fps: Int, clients: Int) {
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        nm.notify(NOTIFICATION_ID, buildNotification("$url • ${w}×${h}@${fps} • $clients client(s)"))
+        nm.notify(NOTIFICATION_ID, buildNotification("$url • ${w}×${h}@${fps} • $clients device(s)"))
     }
 
     companion object {

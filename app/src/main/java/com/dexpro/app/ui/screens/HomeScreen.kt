@@ -9,6 +9,7 @@ import android.os.PowerManager
 import android.provider.Settings
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -28,14 +29,17 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Cast
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DesktopWindows
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.TouchApp
+import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -50,10 +54,15 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -68,6 +77,7 @@ import com.dexpro.app.model.StreamState
 import com.dexpro.app.model.StreamTelemetry
 import com.dexpro.app.ui.theme.DexColors
 import com.dexpro.app.util.NetworkAndDeviceUtils
+import com.dexpro.app.util.QrCodeGenerator
 
 @Composable
 fun HomeScreen(
@@ -85,9 +95,23 @@ fun HomeScreen(
     val context = LocalContext.current
     val isLive = telemetry.state == StreamState.STREAMING || telemetry.state == StreamState.STARTING
     val liveUrl = telemetry.serverUrl.ifBlank { NetworkAndDeviceUtils.getPrimaryUrl(config.serverPort) }
+    val tvUrl = "$liveUrl/tv"
+    val mp4Url = "$liveUrl/live.mp4"
+    val usbUrl = "http://127.0.0.1:${config.serverPort}"
+
+    var qrShowsTv by remember { mutableStateOf(false) }
+    val qrTarget = if (qrShowsTv) tvUrl else liveUrl
+    val qrMatrix = remember(qrTarget) { QrCodeGenerator.encode(qrTarget) }
+
     val batteryUnrestricted = remember(telemetry.uptimeSeconds) {
         val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
         pm.isIgnoringBatteryOptimizations(context.packageName)
+    }
+
+    val copyUrl: (String, String) -> Unit = { url, label ->
+        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        cm.setPrimaryClip(ClipData.newPlainText(label, url))
+        Toast.makeText(context, "Copied $label: $url", Toast.LENGTH_SHORT).show()
     }
 
     Column(
@@ -111,7 +135,7 @@ fun HomeScreen(
                     color = DexColors.TextPrimary
                 )
                 Text(
-                    "Zero-Drop 1080p60 Desktop Engine",
+                    "Universal 1080p60 Casting & Desktop Engine",
                     style = MaterialTheme.typography.bodySmall,
                     color = DexColors.TextSecondary
                 )
@@ -173,8 +197,7 @@ fun HomeScreen(
                             color = DexColors.TextPrimary
                         )
                         Text(
-                            if (config.lockResolution1080p) "1080p Resolution Lock ON • ${config.codec.shortLabel} • ${config.targetBitrateMbps} Mbps"
-                            else "${config.codec.shortLabel} • ${config.targetBitrateMbps} Mbps • Adaptive",
+                            "WebCodecs + Universal MSE • ${config.codec.shortLabel} • ${config.targetBitrateMbps} Mbps",
                             fontSize = 12.sp,
                             color = DexColors.Cyan
                         )
@@ -197,42 +220,6 @@ fun HomeScreen(
                     }
                 }
 
-                // URL bar
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = Color(0xFF070C17),
-                    border = BorderStroke(1.dp, DexColors.Border)
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Wi-Fi / LAN Browser Receiver", fontSize = 10.sp, color = DexColors.TextSecondary)
-                            Text(liveUrl, fontFamily = FontFamily.Monospace, fontSize = 13.sp, color = DexColors.Cyan, fontWeight = FontWeight.SemiBold)
-                            Text("USB Turbo: http://127.0.0.1:${config.serverPort}", fontFamily = FontFamily.Monospace, fontSize = 10.sp, color = DexColors.TextSecondary)
-                        }
-                        IconButton(onClick = {
-                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                            cm.setPrimaryClip(ClipData.newPlainText("DexPro URL", liveUrl))
-                            Toast.makeText(context, "Copied $liveUrl", Toast.LENGTH_SHORT).show()
-                        }) {
-                            Icon(Icons.Rounded.ContentCopy, "Copy URL", tint = DexColors.TextPrimary, modifier = Modifier.size(18.dp))
-                        }
-                        IconButton(onClick = {
-                            val share = Intent(Intent.ACTION_SEND).apply {
-                                type = "text/plain"
-                                putExtra(Intent.EXTRA_TEXT, "DexPro 1080p60 Desktop: $liveUrl")
-                            }
-                            context.startActivity(Intent.createChooser(share, "Share DexPro Link"))
-                        }) {
-                            Icon(Icons.Rounded.Share, "Share URL", tint = DexColors.TextPrimary, modifier = Modifier.size(18.dp))
-                        }
-                    }
-                }
-
                 telemetry.errorMessage?.let { err ->
                     Text(err, color = DexColors.Rose, fontSize = 12.sp)
                 }
@@ -249,10 +236,7 @@ fun HomeScreen(
                         contentColor = if (isLive) Color.White else Color(0xFF04101B)
                     )
                 ) {
-                    Icon(
-                        if (isLive) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
-                        contentDescription = null
-                    )
+                    Icon(if (isLive) Icons.Rounded.Stop else Icons.Rounded.PlayArrow, null)
                     Spacer(Modifier.width(8.dp))
                     Text(
                         if (isLive) "Stop 1080p60 Stream" else "Start 1080p60 Stream",
@@ -260,6 +244,121 @@ fun HomeScreen(
                         fontSize = 15.sp
                     )
                 }
+
+                // One-tap native Wireless Cast / Smart View / Miracast button
+                OutlinedButton(
+                    onClick = {
+                        val intent = Intent(Settings.ACTION_CAST_SETTINGS)
+                        try {
+                            context.startActivity(intent)
+                        } catch (_: Exception) {
+                            Toast.makeText(context, "Open Quick Settings → Smart View / Cast", Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, DexColors.Cyan.copy(0.45f))
+                ) {
+                    Icon(Icons.Rounded.Cast, null, tint = DexColors.Cyan, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Cast to Smart TV / Projector (Miracast / Smart View)", fontSize = 12.sp, color = DexColors.TextPrimary)
+                }
+            }
+        }
+
+        // Scan QR + Universal Device Links Card
+        Card(
+            shape = RoundedCornerShape(18.dp),
+            colors = CardDefaults.cardColors(containerColor = DexColors.Surface),
+            border = BorderStroke(1.dp, DexColors.Border)
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Icon(Icons.Rounded.QrCode2, null, tint = DexColors.Cyan, modifier = Modifier.size(20.dp))
+                        Text("Connect Any Device", fontWeight = FontWeight.Bold, color = DexColors.TextPrimary, fontSize = 14.sp)
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FilterChip(
+                            selected = !qrShowsTv,
+                            onClick = { qrShowsTv = false },
+                            label = { Text("Laptop/PC", fontSize = 11.sp) }
+                        )
+                        FilterChip(
+                            selected = qrShowsTv,
+                            onClick = { qrShowsTv = true },
+                            label = { Text("TV/Proj", fontSize = 11.sp) }
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    if (qrMatrix != null) {
+                        QrCodeView(matrix = qrMatrix, modifier = Modifier.size(116.dp))
+                    }
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            if (qrShowsTv) "Smart TV / Projector Mode" else "Zero-Setup Browser Receiver",
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 13.sp,
+                            color = DexColors.TextPrimary
+                        )
+                        Text(
+                            if (qrShowsTv) "Full-screen, zero clutter, works with TV remote & plain HTTP."
+                            else "Works on Windows, Mac, Safari, Firefox, Chrome, iPad — NO flags or adb needed.",
+                            fontSize = 11.sp,
+                            color = DexColors.TextSecondary
+                        )
+                        Text(
+                            qrTarget,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 12.sp,
+                            color = DexColors.Cyan,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            OutlinedButton(
+                                onClick = { copyUrl(qrTarget, "DexPro URL") },
+                                modifier = Modifier.height(34.dp)
+                            ) {
+                                Icon(Icons.Rounded.ContentCopy, null, modifier = Modifier.size(14.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Copy", fontSize = 11.sp)
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    val share = Intent(Intent.ACTION_SEND).apply {
+                                        type = "text/plain"
+                                        putExtra(Intent.EXTRA_TEXT, "DexPro 1080p60: $qrTarget")
+                                    }
+                                    context.startActivity(Intent.createChooser(share, "Share DexPro Link"))
+                                },
+                                modifier = Modifier.height(34.dp)
+                            ) {
+                                Icon(Icons.Rounded.Share, null, modifier = Modifier.size(14.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Share", fontSize = 11.sp)
+                            }
+                        }
+                    }
+                }
+
+                // All 4 universal endpoints
+                EndpointRow("Laptop / PC (Wi-Fi)", liveUrl) { copyUrl(liveUrl, "Laptop URL") }
+                EndpointRow("Smart TV / Projector", tvUrl) { copyUrl(tvUrl, "TV URL") }
+                EndpointRow("VLC / Media Player", mp4Url) { copyUrl(mp4Url, "MP4 URL") }
+                EndpointRow("USB-C Turbo (<15 ms)", usbUrl) { copyUrl(usbUrl, "USB URL") }
             }
         }
 
@@ -293,7 +392,7 @@ fun HomeScreen(
         }
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             MetricTile("Drops", "${telemetry.droppedFrames}", "frames", if (telemetry.droppedFrames > 10) DexColors.Amber else DexColors.TextPrimary, Modifier.weight(1f))
-            MetricTile("Clients", "${telemetry.connectedClients}", if (telemetry.audioActive) "+ audio" else "video", DexColors.TextPrimary, Modifier.weight(1f))
+            MetricTile("Devices", "${telemetry.connectedClients}", if (telemetry.audioActive) "+ audio" else "connected", DexColors.TextPrimary, Modifier.weight(1f))
             MetricTile("Uptime", formatUptime(telemetry.uptimeSeconds), telemetry.codecLabel, DexColors.Cyan, Modifier.weight(1f))
         }
 
@@ -314,7 +413,7 @@ fun HomeScreen(
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Icon(
-                    Icons.Rounded.DesktopWindows,
+                    Icons.Rounded.Tv,
                     null,
                     tint = if (telemetry.externalDisplayConnected) DexColors.Emerald else DexColors.Cyan,
                     modifier = Modifier.size(28.dp)
@@ -334,7 +433,7 @@ fun HomeScreen(
                         if (telemetry.externalDisplayConnected) {
                             telemetry.externalDisplayResolution ?: "Desktop presentation active"
                         } else {
-                            "Plug in any monitor via USB-C/HDMI for instant native desktop mode"
+                            "Plug in any monitor/TV/projector via HDMI/Type-C for instant desktop mode"
                         },
                         fontSize = 11.sp,
                         color = DexColors.TextSecondary
@@ -348,8 +447,8 @@ fun HomeScreen(
 
         // Quick actions row
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            QuickModeButton("Phone Trackpad", "Control PC / Monitor", Icons.Rounded.TouchApp, Modifier.weight(1f), onOpenTrackpad)
-            QuickModeButton("Desktop Shell", "Taskbar & App Launcher", Icons.Rounded.DesktopWindows, Modifier.weight(1f), onOpenDesktop)
+            QuickModeButton("Phone Trackpad", "Control PC / TV", Icons.Rounded.TouchApp, Modifier.weight(1f), onOpenTrackpad)
+            QuickModeButton("Desktop Shell", "Taskbar & Apps", Icons.Rounded.DesktopWindows, Modifier.weight(1f), onOpenDesktop)
         }
 
         // Reliability Readiness Checklist
@@ -362,11 +461,9 @@ fun HomeScreen(
             Column(modifier = Modifier.padding(vertical = 4.dp)) {
                 ReadinessRow(
                     title = "Mouse & Keyboard Input Service",
-                    subtitle = if (accessibilityActive) "Enabled — clicks, scroll & typing live" else "Tap to enable AccessibilityService (non-root)",
+                    subtitle = if (accessibilityActive) "Enabled — clicks, scroll & typing live" else "Optional — tap to enable remote mouse/keyboard control",
                     ready = accessibilityActive,
-                    onClick = {
-                        context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-                    }
+                    onClick = { context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
                 )
                 ReadinessRow(
                     title = "Battery Optimization Unrestricted",
@@ -385,13 +482,64 @@ fun HomeScreen(
                     title = "Shizuku / ADB Boost (Optional)",
                     subtitle = shizukuStatus.detail,
                     ready = shizukuStatus.permissionGranted,
-                    onClick = {
-                        Toast.makeText(context, "Open Settings → Shizuku / ADB Boost", Toast.LENGTH_SHORT).show()
-                    }
+                    onClick = { Toast.makeText(context, "Open Settings → Shizuku / ADB Boost", Toast.LENGTH_SHORT).show() }
                 )
             }
         }
         Spacer(Modifier.height(16.dp))
+    }
+}
+
+@Composable
+private fun QrCodeView(matrix: Array<BooleanArray>, modifier: Modifier = Modifier) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(12.dp),
+        color = Color.White,
+        border = BorderStroke(2.dp, Color.White)
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize().padding(6.dp)) {
+            val n = matrix.size
+            val cellW = size.width / n
+            val cellH = size.height / n
+            for (r in 0 until n) {
+                for (c in 0 until n) {
+                    if (matrix[r][c]) {
+                        drawRect(
+                            color = Color.Black,
+                            topLeft = Offset(c * cellW, r * cellH),
+                            size = Size(cellW + 0.5f, cellH + 0.5f)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EndpointRow(label: String, url: String, onCopy: () -> Unit) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onCopy),
+        shape = RoundedCornerShape(10.dp),
+        color = Color(0xFF070C17),
+        border = BorderStroke(1.dp, DexColors.Border)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(label, fontSize = 10.sp, color = DexColors.TextSecondary)
+                Text(url, fontFamily = FontFamily.Monospace, fontSize = 11.sp, color = DexColors.Cyan)
+            }
+            Icon(Icons.Rounded.ContentCopy, "Copy", tint = DexColors.TextSecondary, modifier = Modifier.size(14.dp))
+        }
     }
 }
 

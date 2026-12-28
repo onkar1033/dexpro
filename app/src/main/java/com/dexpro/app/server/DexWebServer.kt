@@ -24,20 +24,21 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
 /**
- * Zero-dependency embedded HTTP + WebSocket server tuned for ultra-low-latency 1080p60 delivery.
+ * Zero-dependency embedded HTTP + WebSocket server supporting ALL devices effortlessly:
  *
- * Key reliability features:
- * - TCP_NODELAY + 256KB send buffers on every client socket
- * - Per-client bounded packet queue with smart stale-frame dropping (never builds 5s lag!)
- * - Automatic SPS/PPS injection + IDR keyframe request on connect/reconnect/drop
- * - Works over Wi-Fi LAN, mobile hotspot, AND `adb forward tcp:8080 tcp:8080` USB cable
- * - Serves bundled zero-install WebCodecs 1080p60 desktop receiver at GET /
+ * 1. `/ws` (default)      — WebCodecs H.264/HEVC (<15 ms on USB `127.0.0.1` / HTTPS / flag)
+ * 2. `/ws?mode=mse`       — Universal fMP4 MSE 1080p60 (plain HTTP LAN — NO adb, NO flags!
+ *                           Works on Chrome, Edge, Firefox, Safari, iPad, Smart TVs & Projectors)
+ * 3. `/live.mp4`          — Direct HTTP fMP4 stream (VLC, mpv, Kodi, Smart TV/projector URL player)
+ * 4. `/tv`                — Remote-friendly, zero-chrome fullscreen TV / Projector receiver
+ * 5. `/`                  — Auto-negotiating receiver (picks WebCodecs or MSE automatically)
  */
 class DexWebServer(
     private val context: Context,
     private var config: StreamConfig,
     private val onClientCountChanged: (Int) -> Unit,
     private val onClientJoined: () -> ByteArray?,
+    private val onMseInitSegment: () -> ByteArray?,
     private val onRequestKeyframe: () -> Unit,
     private val onControlMessage: (JSONObject, ClientSession) -> Unit,
     private val onFrameDropped: () -> Unit,
@@ -49,7 +50,8 @@ class DexWebServer(
     private val running = AtomicBoolean(false)
     private var serverSocket: ServerSocket? = null
     private var acceptThread: Thread? = null
-    private val clients = CopyOnWriteArrayList<ClientSession>()
+    private val wsClients = CopyOnWriteArrayList<ClientSession>()
+    private val httpMp4Clients = CopyOnWriteArrayList<HttpMp4Client>()
     private val sessionIdGen = AtomicLong(1)
 
     @Volatile
@@ -76,7 +78,7 @@ class DexWebServer(
             }
             serverSocket = socket
             acceptThread = Thread({ acceptLoop(socket) }, "DexPro-HttpAccept").apply { start() }
-            onLog("Server", "Listening on port ${config.serverPort} (HTTP + WebSocket)", false)
+            onLog("Server", "Listening on port ${config.serverPort} (WebCodecs + MSE + /live.mp4 + /tv)", false)
             true
         } catch (e: Exception) {
             running.set(false)
@@ -88,8 +90,10 @@ class DexWebServer(
 
     fun stop() {
         if (!running.compareAndSet(true, false)) return
-        clients.forEach { it.close() }
-        clients.clear()
+        wsClients.forEach { it.close() }
+        wsClients.clear()
+        httpMp4Clients.forEach { it.close() }
+        httpMp4Clients.clear()
         onClientCountChanged(0)
         try {
             serverSocket?.close()
@@ -104,28 +108,58 @@ class DexWebServer(
     }
 
     fun broadcastVideo(packet: ByteArray, isKeyframe: Boolean, isConfig: Boolean) {
-        if (clients.isEmpty()) return
-        for (client in clients) {
-            client.enqueueVideo(packet, isKeyframe, isConfig)
+        if (wsClients.isEmpty()) return
+        for (client in wsClients) {
+            if (!client.isMse) {
+                client.enqueueVideo(packet, isKeyframe, isConfig)
+            }
+        }
+    }
+
+    fun broadcastFmp4Init(initSegment: ByteArray) {
+        for (client in wsClients) {
+            if (client.isMse) {
+                client.enqueueVideo(initSegment, isKeyframe = false, isConfig = true)
+            }
+        }
+        for (mp4 in httpMp4Clients) {
+            mp4.enqueue(initSegment, isKeyframe = false, isInit = true)
+        }
+    }
+
+    fun broadcastFmp4Segment(segment: ByteArray, isKeyframe: Boolean) {
+        for (client in wsClients) {
+            if (client.isMse) {
+                client.enqueueVideo(segment, isKeyframe = isKeyframe, isConfig = false)
+            }
+        }
+        for (mp4 in httpMp4Clients) {
+            mp4.enqueue(segment, isKeyframe = isKeyframe, isInit = false)
         }
     }
 
     fun broadcastAudio(packet: ByteArray) {
-        if (clients.isEmpty()) return
-        for (client in clients) {
-            client.enqueueAudio(packet)
+        if (wsClients.isEmpty()) return
+        for (client in wsClients) {
+            if (!client.isMse) {
+                client.enqueueAudio(packet)
+            }
         }
     }
 
     fun broadcastControl(json: JSONObject) {
-        if (clients.isEmpty()) return
+        if (wsClients.isEmpty()) return
         val bytes = json.toString().toByteArray(Charsets.UTF_8)
-        for (client in clients) {
+        for (client in wsClients) {
             client.enqueueControl(bytes)
         }
     }
 
-    fun getClientCount(): Int = clients.size
+    fun getClientCount(): Int = wsClients.size + httpMp4Clients.size
+
+    private fun notifyClientCount() {
+        onClientCountChanged(wsClients.size + httpMp4Clients.size)
+    }
 
     private fun acceptLoop(server: ServerSocket) {
         while (running.get()) {
@@ -181,6 +215,11 @@ class DexWebServer(
                 return
             }
 
+            if (path == "/live.mp4") {
+                handleHttpMp4Stream(socket, output, query)
+                return
+            }
+
             when {
                 method == "OPTIONS" -> sendCorsPreflight(output)
                 path == "/health" -> sendJson(output, JSONObject().apply {
@@ -189,16 +228,14 @@ class DexWebServer(
                     put("model", Build.MODEL)
                     put("width", cachedWidth)
                     put("height", cachedHeight)
-                    put("clients", clients.size)
+                    put("clients", getClientCount())
                 })
                 path == "/api/info" -> sendJson(output, getStatusJson())
-                path == "/api/apps" -> {
-                    val body = JSONObject().put("apps", getAppsJson())
-                    sendJson(output, body)
-                }
+                path == "/api/apps" -> sendJson(output, JSONObject().put("apps", getAppsJson()))
                 path == "/api/files" -> sendJson(output, listUploadedFiles())
                 method == "POST" && path == "/api/upload" -> handleFileUpload(input, output, headers, query)
                 path == "/" || path == "/index.html" -> serveAsset(output, "receiver/index.html", "text/html; charset=utf-8")
+                path == "/tv" || path == "/tv.html" -> serveAsset(output, "receiver/tv.html", "text/html; charset=utf-8")
                 path == "/receiver.js" -> serveAsset(output, "receiver/receiver.js", "application/javascript; charset=utf-8")
                 path == "/receiver.css" -> serveAsset(output, "receiver/receiver.css", "text/css; charset=utf-8")
                 path == "/favicon.ico" -> sendSimpleResponse(output, 204, "No Content", "text/plain", ByteArray(0))
@@ -210,6 +247,58 @@ class DexWebServer(
                 socket.close()
             } catch (_: Exception) {
             }
+        }
+    }
+
+    private fun handleHttpMp4Stream(socket: Socket, output: OutputStream, query: Map<String, String>) {
+        val remoteIp = socket.inetAddress?.hostAddress ?: ""
+        val isLocalhost = remoteIp == "127.0.0.1" || remoteIp == "::1"
+        if (config.requirePin && !isLocalhost && query["pin"].orEmpty() != config.sessionPin) {
+            sendSimpleResponse(
+                output,
+                401,
+                "Unauthorized",
+                "text/plain",
+                "Missing or invalid DexPro PIN (?pin=XXXXXX)".toByteArray()
+            )
+            socket.close()
+            return
+        }
+
+        val header = buildString {
+            append("HTTP/1.1 200 OK\r\n")
+            append("Content-Type: video/mp4\r\n")
+            append("Cache-Control: no-store, no-cache\r\n")
+            append("Access-Control-Allow-Origin: *\r\n")
+            append("Connection: close\r\n\r\n")
+        }
+        output.write(header.toByteArray(Charsets.US_ASCII))
+        output.flush()
+        socket.soTimeout = 0
+
+        val client = HttpMp4Client(
+            id = sessionIdGen.getAndIncrement(),
+            socket = socket,
+            output = output,
+            onNeedKeyframe = onRequestKeyframe,
+            onFrameDropped = onFrameDropped
+        )
+        httpMp4Clients.add(client)
+        notifyClientCount()
+        onLog("Cast", "/live.mp4 player connected from $remoteIp (total=${getClientCount()})", false)
+
+        onMseInitSegment()?.let { init ->
+            client.enqueue(init, isKeyframe = false, isInit = true)
+        }
+        onRequestKeyframe()
+
+        try {
+            client.runLoop()
+        } finally {
+            httpMp4Clients.remove(client)
+            client.close()
+            notifyClientCount()
+            onLog("Cast", "/live.mp4 player disconnected ($remoteIp)", false)
         }
     }
 
@@ -242,6 +331,7 @@ class DexWebServer(
             socket.close()
             return
         }
+        val isMse = query["mode"].equals("mse", ignoreCase = true)
         val accept = WebSocketProtocol.computeAcceptKey(key)
         val response = buildString {
             append("HTTP/1.1 101 Switching Protocols\r\n")
@@ -252,24 +342,31 @@ class DexWebServer(
         output.write(response.toByteArray(Charsets.US_ASCII))
         output.flush()
 
-        socket.soTimeout = 0 // Keep persistent stream alive; heartbeat detects drops cleanly
+        socket.soTimeout = 0
         val session = ClientSession(
             id = sessionIdGen.getAndIncrement(),
             remoteAddress = if (isLocalhost) "USB / Localhost" else remoteIp,
+            isMse = isMse,
             socket = socket,
             output = output,
             onFrameDropped = onFrameDropped,
             onNeedKeyframe = onRequestKeyframe
         )
-        clients.add(session)
-        onClientCountChanged(clients.size)
-        onLog("Client", "Receiver connected from ${session.remoteAddress} (total=${clients.size})", false)
+        wsClients.add(session)
+        notifyClientCount()
+        val modeLabel = if (isMse) "Universal MSE" else "WebCodecs"
+        onLog("Client", "$modeLabel connected from ${session.remoteAddress} (total=${getClientCount()})", false)
         session.startWriter()
 
-        // Send initial hello + cached codec config + request immediate IDR keyframe
-        session.sendJson(getStatusJson().put("type", "hello"))
-        onClientJoined()?.let { cfgPacket ->
-            session.enqueueVideo(cfgPacket, isKeyframe = false, isConfig = true)
+        session.sendJson(getStatusJson().put("type", "hello").put("mode", if (isMse) "mse" else "webcodecs"))
+        if (isMse) {
+            onMseInitSegment()?.let { initSeg ->
+                session.enqueueVideo(initSeg, isKeyframe = false, isConfig = true)
+            }
+        } else {
+            onClientJoined()?.let { cfgPacket ->
+                session.enqueueVideo(cfgPacket, isKeyframe = false, isConfig = true)
+            }
         }
         onRequestKeyframe()
 
@@ -297,18 +394,16 @@ class DexWebServer(
                             Log.w(TAG, "Malformed control JSON: ${e.message}")
                         }
                     }
-                    WebSocketProtocol.OPCODE_PING -> {
-                        session.enqueuePong(frame.payload)
-                    }
+                    WebSocketProtocol.OPCODE_PING -> session.enqueuePong(frame.payload)
                     WebSocketProtocol.OPCODE_CLOSE -> break
                 }
             }
         } catch (_: Exception) {
         } finally {
-            clients.remove(session)
+            wsClients.remove(session)
             session.close()
-            onClientCountChanged(clients.size)
-            onLog("Client", "Receiver disconnected (${session.remoteAddress}, remaining=${clients.size})", false)
+            notifyClientCount()
+            onLog("Client", "Receiver disconnected (${session.remoteAddress}, remaining=${getClientCount()})", false)
         }
     }
 
@@ -454,9 +549,73 @@ class DexWebServer(
         }.toMap()
     }
 
+    private class HttpMp4Client(
+        val id: Long,
+        private val socket: Socket,
+        private val output: OutputStream,
+        private val onNeedKeyframe: () -> Unit,
+        private val onFrameDropped: () -> Unit
+    ) {
+        private data class Seg(val data: ByteArray, val isInit: Boolean, val isKeyframe: Boolean)
+
+        private val open = AtomicBoolean(true)
+        private val queue = LinkedBlockingQueue<Seg>(40)
+        @Volatile
+        private var awaitingKeyframe = true
+
+        fun enqueue(data: ByteArray, isKeyframe: Boolean, isInit: Boolean) {
+            if (!open.get()) return
+            if (isInit) {
+                queue.offer(Seg(data, isInit = true, isKeyframe = false))
+                return
+            }
+            if (isKeyframe) {
+                awaitingKeyframe = false
+            } else if (awaitingKeyframe) {
+                return
+            }
+            if (queue.size >= 18) {
+                queue.removeIf { !it.isInit && !it.isKeyframe }
+                onFrameDropped()
+                if (!isKeyframe) {
+                    awaitingKeyframe = true
+                    onNeedKeyframe()
+                    return
+                }
+            }
+            if (!queue.offer(Seg(data, isInit = false, isKeyframe = isKeyframe))) {
+                onFrameDropped()
+                awaitingKeyframe = true
+                onNeedKeyframe()
+            }
+        }
+
+        fun runLoop() {
+            try {
+                while (open.get()) {
+                    val seg = queue.poll(500, TimeUnit.MILLISECONDS) ?: continue
+                    output.write(seg.data)
+                    output.flush()
+                }
+            } catch (_: Exception) {
+                close()
+            }
+        }
+
+        fun close() {
+            if (!open.compareAndSet(true, false)) return
+            queue.clear()
+            try {
+                socket.close()
+            } catch (_: Exception) {
+            }
+        }
+    }
+
     class ClientSession(
         val id: Long,
         val remoteAddress: String,
+        val isMse: Boolean,
         private val socket: Socket,
         private val output: OutputStream,
         private val onFrameDropped: () -> Unit,
@@ -468,7 +627,7 @@ class DexWebServer(
         private val queue = LinkedBlockingQueue<Outbound>(MAX_QUEUE_ITEMS)
         private var writerThread: Thread? = null
         @Volatile
-        private var awaitingKeyframe = false
+        private var awaitingKeyframe = isMse // MSE starts cleanly on IDR keyframe right after init
 
         fun isOpen(): Boolean = open.get() && !socket.isClosed
 
@@ -493,13 +652,11 @@ class DexWebServer(
             if (isKeyframe) {
                 awaitingKeyframe = false
             } else if (!isConfig && awaitingKeyframe) {
-                // Wait cleanly for the fresh IDR frame so WebCodecs never decodes corrupted delta frames
                 onFrameDropped()
                 return
             }
 
             if (queue.size >= DROP_THRESHOLD && !isConfig) {
-                // Drop queued P-frames immediately and force an IDR recovery frame!
                 queue.removeIf { it.isVideoPFrame }
                 onFrameDropped()
                 if (!isKeyframe) {
@@ -519,7 +676,7 @@ class DexWebServer(
 
         fun enqueueAudio(packet: ByteArray) {
             if (!open.get()) return
-            if (queue.size > DROP_THRESHOLD) return // Never let audio starve video
+            if (queue.size > DROP_THRESHOLD) return
             queue.offer(Outbound(WebSocketProtocol.OPCODE_BINARY, packet))
         }
 
