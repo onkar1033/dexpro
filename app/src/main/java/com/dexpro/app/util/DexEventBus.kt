@@ -1,15 +1,20 @@
 package com.dexpro.app.util
 
+import android.app.Activity
 import com.dexpro.app.model.LogEntry
 import com.dexpro.app.model.StreamTelemetry
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import java.lang.ref.WeakReference
 
 /**
  * Process-wide reactive hub connecting DexForegroundService, DexDesktopActivity,
  * DexDesktopPresentation, and Compose UI with zero leaks and zero AccessibilityService dependency.
+ *
+ * Also holds a WeakReference to the current Activity so Presentation windows on private
+ * VirtualDisplays always receive a valid WindowToken (fixing BadTokenException / 0-frame output!).
  */
 object DexEventBus {
 
@@ -34,8 +39,20 @@ object DexEventBus {
     val activeDesktopAttached: StateFlow<Boolean> = _activeDesktopAttached.asStateFlow()
 
     @Volatile
+    private var activityRef: WeakReference<Activity>? = null
+
+    @Volatile
     var activeInputSink: DesktopInputSink? = null
         private set
+
+    fun setCurrentActivity(activity: Activity?) {
+        activityRef = if (activity != null) WeakReference(activity) else null
+    }
+
+    fun getCurrentActivity(): Activity? {
+        val act = activityRef?.get() ?: return null
+        return if (!act.isFinishing && !act.isDestroyed) act else null
+    }
 
     fun attachDesktopInputSink(sink: DesktopInputSink?) {
         activeInputSink = sink

@@ -4,11 +4,14 @@ import android.app.Presentation
 import android.content.Context
 import android.os.Bundle
 import android.view.Display
+import android.view.WindowManager
 
 /**
  * Thin Android Presentation host rendering the flagship DexDesktopView onto either:
  * - Streamed 1920×1080 virtual desktop display (laptop, PC, Smart TV, projector over Wi-Fi / USB)
  * - Physical HDMI / USB-C external monitor
+ *
+ * Uses FLAG_NOT_FOCUSABLE so phone UI stays interactive while DeX renders at 60fps.
  */
 class DexDesktopPresentation(
     outerContext: Context,
@@ -23,6 +26,11 @@ class DexDesktopPresentation(
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        window?.addFlags(
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED or
+                WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+        )
         val mode = display.mode
         val view = DexDesktopView(
             context = context,
@@ -45,6 +53,10 @@ class DexDesktopPresentation(
         desktopView?.detach()
         desktopView = null
         super.onStop()
+    }
+
+    fun forceRedraw() {
+        desktopView?.postInvalidate()
     }
 
     fun injectCursorMove(normX: Float, normY: Float) { desktopView?.onMove(normX, normY) }

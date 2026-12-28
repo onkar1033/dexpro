@@ -58,6 +58,7 @@ private data class NavTab(val label: String, val icon: ImageVector)
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        DexEventBus.setCurrentActivity(this)
         enableEdgeToEdge()
         val prefs = (application as DexProApp).preferences
         if (prefs.config.value.keepScreenAwake) {
@@ -68,6 +69,18 @@ class MainActivity : ComponentActivity() {
                 DexProRoot(activity = this)
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        DexEventBus.setCurrentActivity(this)
+    }
+
+    override fun onDestroy() {
+        if (DexEventBus.getCurrentActivity() === this) {
+            DexEventBus.setCurrentActivity(null)
+        }
+        super.onDestroy()
     }
 }
 

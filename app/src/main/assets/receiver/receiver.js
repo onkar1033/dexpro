@@ -451,9 +451,15 @@
             clipText.value = msg.text || '';
             if (navigator.clipboard && msg.text) navigator.clipboard.writeText(msg.text).catch(() => {});
             showToast('Clipboard synced from phone');
+          } else if (msg.type === 'server_error') {
+            setConnState('error', msg.message || 'Phone reported an encoder/display error');
           } else if (msg.type === 'telemetry') {
             if (msg.streamMode) window._dexStreamMode = msg.streamMode;
             if (typeof msg.droppedFrames === 'number') lastServerDrops = msg.droppedFrames;
+            if (overlayBanner.classList.contains('visible') && typeof msg.framesSent === 'number') {
+              overlayStatus.textContent =
+                `Connected (${statEngine.textContent}) — waiting for keyframe… (enc: ${msg.encoderName || '?'}, frames: ${msg.framesSent}, keys: ${msg.keyframesSent || 0})`;
+            }
           }
         } catch (_) {}
       }

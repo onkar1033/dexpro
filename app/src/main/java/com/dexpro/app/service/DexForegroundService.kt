@@ -105,6 +105,7 @@ class DexForegroundService : Service() {
                 val cfg = (application as DexProApp).preferences.config.value
                 val url = if (ips.isNotEmpty()) "http://${ips.first()}:${cfg.serverPort}" else "http://127.0.0.1:${cfg.serverPort}"
                 if (t.connectedClients > 0 && (t.keyframesSent == 0L || t.actualFps == 0)) {
+                    virtualDesktopPresentation?.forceRedraw()
                     videoEncoder?.requestKeyframe()
                 }
 
@@ -123,6 +124,9 @@ class DexForegroundService : Service() {
                     put("type", "telemetry")
                     put("droppedFrames", droppedFrames.get())
                     put("bitrateMbps", abrController.getCurrentBitrateMbps())
+                    put("framesSent", t.framesSent)
+                    put("keyframesSent", t.keyframesSent)
+                    put("encoderName", t.encoderName)
                     put("streamMode", activeStreamMode.name)
                 })
 
@@ -542,10 +546,11 @@ class DexForegroundService : Service() {
 
     private fun showVirtualDesktopPresentation(display: Display) {
         dismissVirtualDesktopPresentation()
+        val hostContext: Context = DexEventBus.getCurrentActivity() ?: this
         try {
             val prefs = (application as DexProApp).preferences
             val pres = DexDesktopPresentation(
-                outerContext = this,
+                outerContext = hostContext,
                 display = display,
                 wallpaperGetter = { prefs.getWallpaperIndex() },
                 wallpaperSetter = { prefs.setWallpaperIndex(it) },
@@ -554,9 +559,16 @@ class DexForegroundService : Service() {
             )
             pres.show()
             virtualDesktopPresentation = pres
+            DexEventBus.log("Desktop", "Virtual Desktop attached to Display #${display.displayId} (host=${hostContext.javaClass.simpleName})")
+            // Nudge initial render + IDR keyframe burst so connected browsers display instantly
+            mainHandler.postDelayed({ pres.forceRedraw(); videoEncoder?.requestKeyframe() }, 200L)
+            mainHandler.postDelayed({ pres.forceRedraw(); videoEncoder?.requestKeyframe() }, 700L)
         } catch (e: Exception) {
-            Log.e(TAG, "Failed to show Virtual Desktop presentation", e)
-            DexEventBus.log("Desktop", "Virtual desktop launch failed: ${e.message}", isError = true)
+            val msg = "Virtual desktop attach failed (${hostContext.javaClass.simpleName}): ${e.message ?: e.javaClass.simpleName}"
+            Log.e(TAG, msg, e)
+            DexEventBus.log("Desktop", msg, isError = true)
+            DexEventBus.updateTelemetry { it.copy(errorMessage = msg) }
+            webServer?.broadcastControl(JSONObject().put("type", "server_error").put("message", msg))
         }
     }
 
@@ -592,10 +604,11 @@ class DexForegroundService : Service() {
 
     private fun showExternalPresentation(display: Display) {
         dismissExternalPresentation()
+        val hostContext: Context = DexEventBus.getCurrentActivity() ?: this
         try {
             val prefs = (application as DexProApp).preferences
             val pres = DexDesktopPresentation(
-                outerContext = this,
+                outerContext = hostContext,
                 display = display,
                 wallpaperGetter = { prefs.getWallpaperIndex() },
                 wallpaperSetter = { prefs.setWallpaperIndex(it) },
